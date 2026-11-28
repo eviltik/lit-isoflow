@@ -386,10 +386,14 @@ Together, they make interaction **independent of model size**. Measured with the
 (~3 000 icon swaps per second).
 
 The honest limit: **zoom all the way out to fit a huge diagram and every node is
-on screen, so every node is mounted.** Reconciling 10 000 live DOM subtrees costs
-~120 ms per frame no matter how little has changed — around 2 fps. If you need to
-fly over diagrams that big, this is the wall, and the answer is level-of-detail
-(paint a dot, not a subtree, when an icon is 7 px wide), not a faster renderer.
+on screen, so every node is mounted.** The script side of that is cheap — a zoom
+step with 5 000 nodes on screen takes 10–48 ms — but the browser still paints one
+DOM subtree per node. Measured in headless Chrome, zooming holds about 57 fps
+with 5 000 nodes on screen and about 24 fps with 10 000. To keep up, zoom and
+`fit()` jump instead of gliding once more than about 1 000 pieces (nodes, their
+labels, connectors) are on screen. If you need to fly over diagrams bigger than
+that, this is the wall, and the answer is level-of-detail (paint a dot, not a
+subtree, when an icon is 7 px wide), not a faster renderer.
 
 Run the numbers yourself: the stress demo generates up to 10 000 nodes and reports
 first render, DOM size, and frame rate — including the bad ones.
