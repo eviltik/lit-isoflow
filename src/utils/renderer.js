@@ -505,6 +505,52 @@ export const getConnectorDirectionIcon = (connectorTiles) => {
   };
 };
 
+/** Length of a connector path in unprojected pixels, tile centre to tile centre. */
+export const getConnectorPathLength = (connectorTiles) => {
+  let tiles = 0;
+
+  for (let i = 1; i < connectorTiles.length; i++) {
+    tiles += Math.hypot(
+      connectorTiles[i].x - connectorTiles[i - 1].x,
+      connectorTiles[i].y - connectorTiles[i - 1].y
+    );
+  }
+
+  return tiles * UNPROJECTED_TILE_SIZE;
+};
+
+/**
+ * Dash geometry of a `pulse()` comet: three dashes of decreasing length
+ * (tail, body, head) laid on the connector's own path and sharing one leading
+ * edge, each animated from `from` to `to` (stroke-dashoffset, unprojected px).
+ *
+ * At `from` the comet is parked just before the path's first point, at `to`
+ * its tail has cleared the last point — or the other way round with
+ * `reverse`. The gap is longer than the whole trip, so a single dash is ever
+ * on the path. `pad` keeps the round caps out of sight at both ends.
+ *
+ * Pure geometry, kept here to be testable; only the DOM component draws it
+ * (the headless renderer never renders a pulse).
+ */
+export const getPulseDashes = ({ pathLength, strokeWidth, reverse = false }) => {
+  const tail = Math.min(pathLength * 0.6, UNPROJECTED_TILE_SIZE * 1.6);
+  const pad = strokeWidth * 2;
+  const travel = pathLength + tail + pad * 2;
+
+  const dash = (length) => {
+    return {
+      length,
+      dasharray: `${length} ${travel + length}`,
+      // Forward, dashes share their far end (the leading edge), so the offset
+      // depends on the dash length; reversed, they share their near end.
+      from: reverse ? -(pathLength + pad) : length + pad,
+      to: reverse ? tail + pad : length + pad - travel
+    };
+  };
+
+  return { tail: dash(tail), body: dash(tail * 0.45), head: dash(tail * 0.1) };
+};
+
 /** The tile-space corners encompassing everything in a view (+ padding). */
 export const getProjectBounds = (view, padding = PROJECT_BOUNDING_BOX_PADDING) => {
   const itemTiles = view.items.map((item) => {

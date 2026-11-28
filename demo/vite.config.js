@@ -9,7 +9,8 @@ export default defineConfig({
       input: {
         index: resolve(import.meta.dirname, 'index.html'),
         editor: resolve(import.meta.dirname, 'editor/index.html'),
-        stress: resolve(import.meta.dirname, 'stress/index.html')
+        stress: resolve(import.meta.dirname, 'stress/index.html'),
+        pulse: resolve(import.meta.dirname, 'pulse/index.html')
       }
     }
   }

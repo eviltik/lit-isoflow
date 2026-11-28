@@ -1,0 +1,555 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>lit-isoflow — pulse</title>
+    <style>
+      :root {
+        --accent: #0392ff;
+        --text: #1c2430;
+        --text-muted: #67748a;
+        --card-bg: #ffffff;
+        --card-border: rgba(16, 34, 64, 0.08);
+        --card-shadow:
+          0 2px 6px rgba(16, 34, 64, 0.06), 0 12px 32px rgba(16, 34, 64, 0.1);
+        --hover: #f0f4f9;
+        --code-bg: #f3f6fa;
+        --radius: 12px;
+      }
+
+      :root[data-theme='dark'] {
+        --accent: #4493f8;
+        --text: #e6edf3;
+        --text-muted: #9198a1;
+        --card-bg: #2d333b;
+        --card-border: rgba(255, 255, 255, 0.1);
+        --card-shadow: 0 2px 6px rgba(0, 0, 0, 0.3), 0 12px 32px rgba(0, 0, 0, 0.4);
+        --hover: #3a424c;
+        --code-bg: #22272e;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      /* The diagram on the left, the controls in a sidebar: fit() then centres
+         the scene in what is actually visible, not under a floating panel. */
+      body {
+        margin: 0;
+        height: 100vh;
+        overflow: hidden;
+        display: flex;
+        font-family:
+          system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+        color: var(--text);
+        font-size: 13px;
+      }
+
+      lit-isoflow {
+        flex: 1;
+        min-width: 0;
+        height: 100%;
+      }
+
+      .card {
+        position: absolute;
+        background: var(--card-bg);
+        border: 1px solid var(--card-border);
+        border-radius: var(--radius);
+        box-shadow: var(--card-shadow);
+        z-index: 10;
+      }
+
+      .brand {
+        top: 16px;
+        left: 16px;
+        padding: 8px 14px;
+        font-weight: 700;
+        font-size: 13px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: inherit;
+        text-decoration: none;
+      }
+
+      .brand:hover {
+        border-color: var(--accent);
+      }
+
+      .brand .dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 3px;
+        background: linear-gradient(135deg, var(--accent), #7cc3ff);
+        transform: rotate(45deg);
+      }
+
+      .brand .version {
+        color: var(--text-muted);
+        font-weight: 400;
+      }
+
+      /* ---------- control panel ---------- */
+
+      .panel {
+        position: static;
+        flex: none;
+        width: 320px;
+        height: 100%;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        overflow-y: auto;
+        border-width: 0 0 0 1px;
+        border-radius: 0;
+        box-shadow: none;
+      }
+
+      .panel h2 {
+        margin: 0;
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.6px;
+        color: var(--text-muted);
+      }
+
+      .note {
+        margin: 0;
+        color: var(--text-muted);
+        font-size: 12px;
+        line-height: 1.45;
+      }
+
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+
+      .field > label,
+      .field > .label {
+        font-size: 11.5px;
+        color: var(--text-muted);
+        display: flex;
+        justify-content: space-between;
+      }
+
+      button {
+        font: inherit;
+        border: 1px solid var(--card-border);
+        border-radius: 8px;
+        background: transparent;
+        color: var(--text);
+        padding: 7px 8px;
+        cursor: pointer;
+      }
+
+      button:hover {
+        background: var(--hover);
+      }
+
+      button.on {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
+
+      .scenarios {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 5px;
+      }
+
+      .scenarios button {
+        font-weight: 600;
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+
+      .scenarios button.on {
+        color: #fff;
+      }
+
+      input[type='range'] {
+        width: 100%;
+        accent-color: var(--accent);
+      }
+
+      .swatches {
+        display: flex;
+        gap: 6px;
+      }
+
+      .swatches button {
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border-radius: 50%;
+        border: 2px solid var(--card-border);
+        background: var(--swatch);
+      }
+
+      .swatches button.auto {
+        background: conic-gradient(#a5b8f3, #a8e3c0, #f3e3a5, #d3a5e3, #a5b8f3);
+      }
+
+      .swatches button.on {
+        border-color: var(--text);
+      }
+
+      .toggles {
+        display: flex;
+        gap: 14px;
+        font-size: 12px;
+      }
+
+      .toggles label {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        cursor: pointer;
+      }
+
+      .links {
+        display: grid;
+        grid-template-columns: 1fr auto auto;
+        gap: 4px 5px;
+        align-items: center;
+      }
+
+      .links span {
+        font-size: 12px;
+      }
+
+      .links button {
+        padding: 3px 9px;
+      }
+
+      pre {
+        margin: 0;
+        padding: 9px 10px;
+        border-radius: 8px;
+        background: var(--code-bg);
+        font:
+          11.5px/1.5 ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+        white-space: pre-wrap;
+        word-break: break-word;
+        min-height: 4.5em;
+      }
+    </style>
+  </head>
+
+  <body>
+    <lit-isoflow fit-to-view></lit-isoflow>
+
+    <a class="card brand" href="../" title="All demos">
+      <span class="dot"></span> lit-isoflow <span class="version">pulse</span>
+    </a>
+
+    <div class="card panel">
+      <h2>Pulse</h2>
+
+      <p class="note">
+        <code>pulse()</code> sends a comet along a connector: it leaves the first anchor
+        and reaches the last one <em>duration</em> later. It is a signal, not a change —
+        the model is never touched.
+      </p>
+
+      <div class="field">
+        <span class="label">Scenarios</span>
+        <div class="scenarios">
+          <button id="request">Request / reply</button>
+          <button id="fanout">Fan-out</button>
+          <button id="traffic">Live traffic</button>
+          <button id="stream">Stream</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="duration">Trip duration <span id="duration-value"></span></label>
+        <input id="duration" type="range" min="300" max="4000" step="100" value="1400" />
+      </div>
+
+      <div class="field">
+        <span class="label">Colour</span>
+        <div class="swatches" id="swatches">
+          <button
+            class="auto on"
+            data-color=""
+            title="The connector's own colour"
+          ></button>
+          <button style="--swatch: #22d3ee" data-color="#22d3ee" title="#22d3ee"></button>
+          <button style="--swatch: #f59e0b" data-color="#f59e0b" title="#f59e0b"></button>
+          <button style="--swatch: #f472b6" data-color="#f472b6" title="#f472b6"></button>
+          <button style="--swatch: #a3e635" data-color="#a3e635" title="#a3e635"></button>
+        </div>
+      </div>
+
+      <div class="toggles">
+        <label><input id="glow" type="checkbox" checked /> Glow</label>
+        <label><input id="dark" type="checkbox" /> Dark theme</label>
+      </div>
+
+      <div class="field">
+        <span class="label">One connector — forward, or reversed (a reply)</span>
+        <div class="links" id="links"></div>
+      </div>
+
+      <div class="field">
+        <span class="label">Last call</span>
+        <pre id="code">// pick a scenario, or a connector</pre>
+      </div>
+    </div>
+
+    <script type="module">
+      import '../../src/index.js';
+      import { demoIcons } from '../shared/model.js';
+
+      const diagram = document.querySelector('lit-isoflow');
+      const $ = (id) => document.getElementById(id);
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+      // ---------- the scene: a request path, with a cache, a store, a queue ----------
+
+      const ICON_IDS = [
+        'laptop',
+        'loadbalancer',
+        'server',
+        'storage',
+        'cache',
+        'queue',
+        'function-module'
+      ];
+
+      const LINKS = [
+        {
+          id: 'req',
+          label: 'client → load balancer',
+          from: 'client',
+          to: 'lb',
+          color: 'blue'
+        },
+        {
+          id: 'api1',
+          label: 'load balancer → api 1',
+          from: 'lb',
+          to: 'api1',
+          color: 'blue'
+        },
+        {
+          id: 'api2',
+          label: 'load balancer → api 2',
+          from: 'lb',
+          to: 'api2',
+          color: 'blue'
+        },
+        { id: 'sql', label: 'api 1 → database', from: 'api1', to: 'db', color: 'green' },
+        { id: 'get', label: 'api 2 → cache', from: 'api2', to: 'cache', color: 'yellow' },
+        { id: 'job', label: 'api 2 → queue', from: 'api2', to: 'queue', color: 'purple' },
+        {
+          id: 'run',
+          label: 'queue → worker',
+          from: 'queue',
+          to: 'worker',
+          color: 'purple'
+        }
+      ];
+
+      diagram.model = {
+        version: '1.0.0',
+        title: 'Pulse demo',
+        icons: demoIcons.filter((icon) => ICON_IDS.includes(icon.id)),
+        colors: [
+          { id: 'blue', value: '#a5b8f3' },
+          { id: 'green', value: '#a8e3c0' },
+          { id: 'yellow', value: '#f3e3a5' },
+          { id: 'purple', value: '#d3a5e3' }
+        ],
+        items: [
+          { id: 'client', name: 'Client', icon: 'laptop' },
+          { id: 'lb', name: 'Load balancer', icon: 'loadbalancer' },
+          { id: 'api1', name: 'API 1', icon: 'server' },
+          { id: 'api2', name: 'API 2', icon: 'server' },
+          { id: 'db', name: 'Database', icon: 'storage' },
+          { id: 'cache', name: 'Cache', icon: 'cache' },
+          { id: 'queue', name: 'Queue', icon: 'queue' },
+          { id: 'worker', name: 'Worker', icon: 'function-module' }
+        ],
+        views: [
+          {
+            id: 'main',
+            name: 'Main',
+            items: [
+              { id: 'client', tile: { x: -8, y: 0 }, labelHeight: 80 },
+              { id: 'lb', tile: { x: -4, y: 0 }, labelHeight: 80 },
+              { id: 'api1', tile: { x: 0, y: 3 }, labelHeight: 80 },
+              { id: 'api2', tile: { x: 0, y: -3 }, labelHeight: 80 },
+              { id: 'db', tile: { x: 5, y: 3 }, labelHeight: 80 },
+              { id: 'cache', tile: { x: 5, y: -1 }, labelHeight: 80 },
+              { id: 'queue', tile: { x: 5, y: -5 }, labelHeight: 80 },
+              { id: 'worker', tile: { x: 9, y: -5 }, labelHeight: 80 }
+            ],
+            connectors: LINKS.map((link) => {
+              return {
+                id: link.id,
+                color: link.color,
+                anchors: [
+                  { id: `${link.id}-a`, ref: { item: link.from } },
+                  { id: `${link.id}-b`, ref: { item: link.to } }
+                ]
+              };
+            }),
+            rectangles: [],
+            textBoxes: []
+          }
+        ]
+      };
+
+      // ---------- options ----------
+
+      const options = { color: undefined };
+
+      const duration = () => Number($('duration').value);
+
+      const showDuration = () => {
+        $('duration-value').textContent = `${duration()} ms`;
+      };
+      $('duration').addEventListener('input', showDuration);
+      showDuration();
+
+      $('swatches').addEventListener('click', (event) => {
+        const button = event.target.closest('button');
+        if (!button) return;
+
+        options.color = button.dataset.color || undefined;
+        for (const other of $('swatches').children) {
+          other.classList.toggle('on', other === button);
+        }
+      });
+
+      const applyTheme = () => {
+        const theme = $('dark').checked ? 'dark' : 'light';
+        document.documentElement.dataset.theme = theme;
+        diagram.theme = theme;
+      };
+      $('dark').checked = matchMedia('(prefers-color-scheme: dark)').matches;
+      $('dark').addEventListener('change', applyTheme);
+      applyTheme();
+
+      // ---------- firing ----------
+
+      /** Fires one pulse with the panel's options, and shows the call. */
+      const fire = (id, extra = {}) => {
+        const call = {
+          durationMs: duration(),
+          ...(options.color ? { color: options.color } : {}),
+          ...($('glow').checked ? { glow: true } : {}),
+          ...extra
+        };
+
+        diagram.pulse(id, call);
+
+        const args = Object.entries(call)
+          .map(([key, value]) => `${key}: ${JSON.stringify(value)}`)
+          .join(', ');
+        $('code').textContent = `diagram.pulse('${id}', { ${args} });`;
+      };
+
+      /**
+       * A hop of a multi-connector trip: the next one leaves as the head of this
+       * one arrives, a little before the tail has cleared the connector.
+       */
+      const hop = async (id, extra) => {
+        fire(id, extra);
+        await wait(duration() * 0.82);
+      };
+
+      for (const link of LINKS) {
+        const label = document.createElement('span');
+        label.textContent = link.label;
+
+        const forward = document.createElement('button');
+        forward.textContent = '→';
+        forward.title = 'pulse()';
+        forward.addEventListener('click', () => fire(link.id));
+
+        const back = document.createElement('button');
+        back.textContent = '←';
+        back.title = 'pulse(…, { reverse: true })';
+        back.addEventListener('click', () => fire(link.id, { reverse: true }));
+
+        $('links').append(label, forward, back);
+      }
+
+      // ---------- scenarios ----------
+
+      // A request crosses three connectors, then its reply comes back reversed.
+      $('request').addEventListener('click', async () => {
+        await hop('req');
+        await hop('api1');
+        await hop('sql');
+        await wait(250);
+        await hop('sql', { reverse: true });
+        await hop('api1', { reverse: true });
+        await hop('req', { reverse: true });
+      });
+
+      // One arrival, several departures at once.
+      $('fanout').addEventListener('click', async () => {
+        await hop('req');
+        fire('api1');
+        await hop('api2');
+        fire('sql');
+        fire('get');
+        await hop('job');
+        fire('run');
+      });
+
+      // Pulses at random, a few per second: calls on a busy connector add up,
+      // each comet finishes its own trip.
+      let traffic = null;
+
+      $('traffic').addEventListener('click', () => {
+        if (traffic) {
+          clearInterval(traffic);
+          traffic = null;
+        } else {
+          traffic = setInterval(() => {
+            const link = LINKS[Math.floor(Math.random() * LINKS.length)];
+            fire(link.id, Math.random() < 0.3 ? { reverse: true } : {});
+          }, 350);
+        }
+
+        $('traffic').classList.toggle('on', traffic !== null);
+      });
+
+      // repeat: a steady stream on a connector, until stopPulse().
+      let streaming = false;
+
+      $('stream').addEventListener('click', () => {
+        streaming = !streaming;
+
+        if (streaming) {
+          fire('job', { repeat: true });
+          fire('run', { repeat: true });
+        } else {
+          diagram.stopPulse('job');
+          diagram.stopPulse('run');
+          $('code').textContent = `diagram.stopPulse('job');\ndiagram.stopPulse('run');`;
+        }
+
+        $('stream').classList.toggle('on', streaming);
+      });
+    </script>
+  </body>
+</html>
