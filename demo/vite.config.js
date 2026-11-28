@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 // demo has to be declared as an entry or it silently vanishes from the build.
 export default defineConfig({
   build: {
-    rollupOptions: {
+    rolldownOptions: {
       input: {
         index: resolve(import.meta.dirname, 'index.html'),
         editor: resolve(import.meta.dirname, 'editor/index.html'),
