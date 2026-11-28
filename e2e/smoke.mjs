@@ -14,10 +14,10 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { extname, join, resolve } from 'node:path';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -34,46 +34,54 @@ const until = async (probe, { timeoutMs = 15000, what }) => {
   throw new Error(`Timed out waiting for ${what}`);
 };
 
-const freePort = () => {
-  return new Promise((done) => {
-    const server = createServer();
-    server.listen(0, () => {
-      const { port } = server.address();
-      server.close(() => done(port));
-    });
-  });
-};
-
 // ---------- the demo, served from its build ----------
 
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.json': 'application/json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png'
+};
+
+/**
+ * A static server for dist-demo/, in this process. `vite preview` would do,
+ * but it is one more child to keep track of, and Vite 8 refuses to start a
+ * second preview of a project while a first one — an orphan of a crashed
+ * run, say — is still alive.
+ */
 const serveDemo = async () => {
-  const port = await freePort();
-  const server = spawn(
-    join(ROOT, 'node_modules/.bin/vite'),
-    [
-      'preview',
-      'demo',
-      '--outDir',
-      '../dist-demo',
-      '--port',
-      String(port),
-      '--strictPort'
-    ],
-    { cwd: ROOT, stdio: 'ignore' }
-  );
-  const origin = `http://localhost:${port}`;
-  process.once('exit', () => server.kill());
+  const root = join(ROOT, 'dist-demo');
 
-  await until(
-    () =>
-      fetch(origin).then(
-        (response) => response.ok,
-        () => false
-      ),
-    { what: 'the demo server' }
-  );
+  if (!existsSync(join(root, 'index.html'))) {
+    throw new Error('dist-demo/ is missing: run `pnpm run build:demo` first');
+  }
 
-  return { origin, stop: () => server.kill() };
+  const server = createServer((request, response) => {
+    const path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
+    const file = join(root, path.endsWith('/') ? `${path}index.html` : path);
+
+    if (!file.startsWith(root) || !existsSync(file) || !statSync(file).isFile()) {
+      response.writeHead(404).end();
+      return;
+    }
+
+    response.writeHead(200, {
+      'content-type': TYPES[extname(file)] ?? 'application/octet-stream'
+    });
+    response.end(readFileSync(file));
+  });
+
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+
+  return {
+    origin: `http://127.0.0.1:${server.address().port}`,
+    stop: () => {
+      server.closeAllConnections();
+      server.close();
+    }
+  };
 };
 
 // ---------- Chrome, over the DevTools protocol ----------
