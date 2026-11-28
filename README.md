@@ -404,6 +404,14 @@ Node `description` fields hold **HTML** (that is what Isoflow's rich text editor
 produces) and are rendered as-is inside node labels. Sanitize them if your models
 come from untrusted sources.
 
+A model is limited to **50 000 elements** (`MAX_MODEL_ELEMENTS`): nodes,
+connectors, zones and text boxes, every view added up, and as many entries in
+each of `items`, `icons`, `colors` and `views`. A larger one is refused on its
+length, before its content is read, so validating a hostile model costs nothing
+— which matters if you render models you did not write with `lit-isoflow/render`
+on a server. The limit bounds the number of elements, not the bytes: cap the
+size of the JSON you accept before parsing it (icon `url`s are not bounded).
+
 ## Development
 
 ```bash

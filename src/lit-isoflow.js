@@ -89,6 +89,9 @@ const MAX_PULSES_IN_FLIGHT = 4;
  */
 const ANIMATED_MAX_PIECES = 1000;
 
+/** How many validation issues the error message spells out; the rest are counted. */
+const MAX_PAINTED_ISSUES = 5;
+
 const getStartingMode = (editorMode) => {
   switch (editorMode) {
     case 'EDITABLE':
@@ -1128,12 +1131,21 @@ export class LitIsoflow extends LitElement {
     const result = modelSchema.safeParse(candidate);
 
     if (!result.success) {
-      const details = result.error.issues
+      // The first few issues are painted, the rest counted: a model that is
+      // wrong everywhere carries hundreds, and nobody reads them on a canvas.
+      // The event below still hands over the whole error.
+      const { issues } = result.error;
+      const details = issues
+        .slice(0, MAX_PAINTED_ISSUES)
         .map((issue) => {
           return `${issue.path.join('.')}: ${issue.message}`;
         })
         .join(' — ');
-      this._modelError = `${this._strings.invalidModel} — ${details}`;
+      const more =
+        issues.length > MAX_PAINTED_ISSUES
+          ? ` — … +${issues.length - MAX_PAINTED_ISSUES}`
+          : '';
+      this._modelError = `${this._strings.invalidModel} — ${details}${more}`;
       this.dispatchEvent(
         new CustomEvent('model-error', {
           detail: { error: result.error },

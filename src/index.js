@@ -4,6 +4,7 @@ export { modelSchema } from './schemas.js';
 export { deriveScene } from './scene.js';
 export {
   INITIAL_DATA,
+  MAX_MODEL_ELEMENTS,
   DEFAULT_STRINGS,
   PROJECTED_TILE_SIZE,
   UNPROJECTED_TILE_SIZE

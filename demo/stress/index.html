@@ -359,7 +359,7 @@
     <div class="busy" id="busy">Rendering…</div>
 
     <script type="module">
-      import '../../src/index.js';
+      import { MAX_MODEL_ELEMENTS } from '../../src/index.js';
       import { generateModel, ICONS } from '../shared/generate.js';
 
       const diagram = document.querySelector('lit-isoflow');
@@ -460,8 +460,14 @@
       let lastCount = 0;
 
       const run = async () => {
-        const count = Math.max(1, Number($('count').value) || 1);
         const connectorRatio = Number($('connectors').value);
+        // Nodes and connectors both count towards the model's size limit: ask
+        // for more and the schema would refuse the model, measuring nothing.
+        const count = Math.min(
+          Math.max(1, Number($('count').value) || 1),
+          Math.floor(MAX_MODEL_ELEMENTS / (1 + connectorRatio))
+        );
+        $('count').value = count;
         const labels = $('labels').checked;
 
         // A loop left running would keep mutating a model we are replacing.

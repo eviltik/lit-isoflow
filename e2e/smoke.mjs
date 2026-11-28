@@ -19,6 +19,8 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 
+import { MAX_MODEL_ELEMENTS } from '../src/config.js';
+
 const ROOT = resolve(import.meta.dirname, '..');
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -440,6 +442,58 @@ check(
     assert.deepEqual(result.errors, [['title']]);
     assert.match(result.painted, /title/);
     assert.ok(result.recovered, 'a valid model after an invalid one should render');
+  }
+);
+
+check(
+  'a model over the size limit is refused at once, a long error is painted short',
+  async ({ page, origin }) => {
+    await page.open(`${origin}/editor/`);
+
+    const result = await page.run(async (limit) => {
+      const diagram = document.querySelector('lit-isoflow');
+      const good = diagram.model;
+      const issues = [];
+      diagram.addEventListener('model-error', (event) => {
+        issues.push(event.detail.error.issues.length);
+      });
+      const painted = () => {
+        return diagram.shadowRoot.querySelector('.error')?.textContent.trim();
+      };
+
+      // Eight million junk entries: the kind of model that took a tab down.
+      const started = Date.now();
+      diagram.model = { ...good, items: new Array(8e6).fill(0) };
+      await diagram.updateComplete;
+      const oversized = { ms: Date.now() - started, painted: painted() };
+
+      // Within the limit, wrong everywhere.
+      diagram.model = { ...good, items: new Array(limit).fill({}) };
+      await diagram.updateComplete;
+      const junk = painted();
+
+      diagram.model = good;
+      await diagram.updateComplete;
+
+      return {
+        issues,
+        oversized,
+        junk,
+        recovered: diagram.shadowRoot.querySelectorAll('img').length > 0
+      };
+    }, MAX_MODEL_ELEMENTS);
+
+    assert.equal(result.issues[0], 1, 'an oversized list is one issue');
+    assert.match(result.oversized.painted, new RegExp(`<=${MAX_MODEL_ELEMENTS} items`));
+    assert.ok(
+      result.oversized.ms < 1000,
+      `refusing an oversized model took ${Math.round(result.oversized.ms)} ms`
+    );
+
+    assert.equal(result.issues[1], 101, 'a list stops after a hundred issues');
+    assert.match(result.junk, /… \+96$/, 'the painted error counts what it leaves out');
+    assert.ok(result.junk.length < 600, `painted ${result.junk.length} characters`);
+    assert.ok(result.recovered, 'a valid model after a refused one should render');
   }
 );
 
