@@ -84,6 +84,19 @@ export const MAX_FIT_ZOOM = 1;
 export const TRANSFORM_ANCHOR_SIZE = 30;
 export const TRANSFORM_CONTROLS_COLOR = '#0392ff';
 
+/**
+ * The largest model the schema accepts: this many elements placed in the
+ * views — nodes, connectors, zones, text boxes, every view added up — and as
+ * many entries in each supporting list (model items, icons, colours, views).
+ *
+ * Validation produces one issue per invalid element, with no cap of its own:
+ * a model of millions of junk entries exhausted memory before a single error
+ * came out (GHSA-mrhx-c7xc-m3w5). The limit is what bounds that, so a model
+ * above it is refused outright, before its elements are looked at. 50 000 is
+ * five times what the component can usefully show at once.
+ */
+export const MAX_MODEL_ELEMENTS = 50000;
+
 export const INITIAL_DATA = {
   title: 'Untitled',
   version: '',

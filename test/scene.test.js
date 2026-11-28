@@ -9,7 +9,7 @@ import {
   resolveIcon
 } from '../src/scene.js';
 import * as mutations from '../src/editor/mutations.js';
-import { INITIAL_DATA, CONNECTOR_DEFAULTS } from '../src/config.js';
+import { INITIAL_DATA, CONNECTOR_DEFAULTS, MAX_MODEL_ELEMENTS } from '../src/config.js';
 
 const makeModel = () => {
   return {
@@ -89,6 +89,134 @@ test('schema: keys the format does not know are dropped, not rejected', () => {
 
   assert.ok(!('vendorExtension' in parsed));
   assert.ok(!('somethingElse' in parsed.views[0].items[0]));
+});
+
+const issuesOf = (model) => {
+  const result = modelSchema.safeParse({ ...INITIAL_DATA, ...model });
+
+  return result.success
+    ? []
+    : result.error.issues.map((issue) => {
+        return `${issue.path.join('.')}: ${issue.message}`;
+      });
+};
+
+const viewItems = (count) => {
+  return Array.from({ length: count }, (_, i) => {
+    return { id: `n${i}`, tile: { x: i % 250, y: Math.floor(i / 250) } };
+  });
+};
+
+test('schema: a model at the size limit parses, one element over is refused', () => {
+  const half = MAX_MODEL_ELEMENTS / 2;
+  const view = (id, count) => {
+    return { id, name: id, items: viewItems(count) };
+  };
+
+  assert.deepEqual(issuesOf({ views: [view('a', half), view('b', half)] }), []);
+
+  // The limit is on the model, not on each view: two views add up.
+  assert.deepEqual(issuesOf({ views: [view('a', half), view('b', half + 1)] }), [
+    `views: Too many elements: the views place more than ${MAX_MODEL_ELEMENTS}`
+  ]);
+});
+
+test('schema: every kind of element counts towards the size limit', () => {
+  const quarter = MAX_MODEL_ELEMENTS / 4;
+  const view = {
+    id: 'v',
+    name: 'v',
+    items: viewItems(quarter),
+    connectors: Array.from({ length: quarter }, (_, i) => {
+      return { id: `c${i}`, anchors: [] };
+    }),
+    rectangles: Array.from({ length: quarter }, (_, i) => {
+      return { id: `r${i}`, from: { x: 0, y: 0 }, to: { x: 1, y: 1 } };
+    }),
+    textBoxes: Array.from({ length: quarter }, (_, i) => {
+      return { id: `t${i}`, tile: { x: 0, y: 0 }, content: 'text' };
+    })
+  };
+
+  assert.deepEqual(issuesOf({ views: [view] }), []);
+
+  view.textBoxes.push({ id: 'one-too-many', tile: { x: 0, y: 0 }, content: '' });
+  assert.equal(issuesOf({ views: [view] }).length, 1);
+});
+
+test('schema: an oversized model is refused without reading its elements', () => {
+  // GHSA-mrhx-c7xc-m3w5: a junk entry is one issue, and millions of them used
+  // to exhaust memory. Refused on its length, a list costs one issue whatever
+  // it holds — these getters would throw if anything looked inside.
+  const trap = new Proxy(
+    {},
+    {
+      get() {
+        throw new Error('an element of an oversized list was read');
+      }
+    }
+  );
+  const oversized = new Array(MAX_MODEL_ELEMENTS + 1).fill(trap);
+
+  for (const key of ['items', 'icons', 'colors']) {
+    assert.deepEqual(issuesOf({ [key]: oversized }), [
+      `${key}: Too big: expected array to have <=${MAX_MODEL_ELEMENTS} items`
+    ]);
+  }
+
+  assert.equal(issuesOf({ views: [{ id: 'v', name: 'v', items: oversized }] }).length, 1);
+  assert.equal(issuesOf({ views: oversized }).length, 1);
+});
+
+test('schema: connector anchors are bounded across the whole model', () => {
+  const connectors = (count, anchors) => {
+    return Array.from({ length: count }, (_, i) => {
+      return { id: `c${i}`, anchors: new Array(anchors).fill(0) };
+    });
+  };
+  const limit = MAX_MODEL_ELEMENTS * 4;
+
+  // One connector cannot carry them all, nor can many carry a few each.
+  for (const [count, anchors] of [
+    [1, limit + 1],
+    [MAX_MODEL_ELEMENTS, 5]
+  ]) {
+    assert.deepEqual(
+      issuesOf({
+        views: [{ id: 'v', name: 'v', items: [], connectors: connectors(count, anchors) }]
+      }),
+      [`views: Too many connector anchors: more than ${limit}`]
+    );
+  }
+});
+
+test('schema: a model wrong everywhere reports its first issues, then stops', () => {
+  // Within the limit, yet every entry is wrong in two places: reporting all
+  // of it is 100 000 issues nobody reads. Each list stops after a hundred and
+  // says how much it left unchecked.
+  const junk = new Array(MAX_MODEL_ELEMENTS).fill({ id: 1 });
+  const issues = issuesOf({ items: junk });
+
+  assert.equal(issues.length, 101);
+  assert.equal(issues[0], 'items.0.id: Invalid input: expected string, received number');
+  assert.equal(
+    issues.at(-1),
+    `items: Stopped after 100 issues: ${MAX_MODEL_ELEMENTS - 50} more entries were not checked`
+  );
+
+  // A list that stops reporting still reports the others.
+  const paths = issuesOf({ items: junk, icons: [{}] });
+  assert.ok(paths.some((issue) => issue.startsWith('icons.0.id')));
+});
+
+test('schema: views that are not views are reported, not thrown on', () => {
+  assert.deepEqual(
+    issuesOf({ views: [null, 3, { id: 'v', name: 'v', items: 'nope' }] }).map((issue) => {
+      return issue.split(':')[0];
+    }),
+    ['views.0', 'views.1', 'views.2.items']
+  );
+  assert.equal(issuesOf({ views: 'nope' }).length, 1);
 });
 
 test('schema: an Isoflow/FossFLOW export round-trips through the schema', () => {

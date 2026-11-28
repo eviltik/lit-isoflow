@@ -66,16 +66,43 @@ received number`), some codes are renamed (`invalid_string` →
   - The bundle grows by about 35 kB minified (13 kB gzipped): roughly 200 kB
     in all.
 
-  Stated plainly: **this clears the audit finding, it does not by itself close
-  the hole.** The advisory is about memory exhaustion when a huge array of
-  invalid elements is validated — every element yields an issue, with no cap.
-  zod 4.6.6 only cuts that short for arrays declared with a `.max()`, and the
-  model schema declares none: a million invalid items still produce a million
-  issues (measured: ~500 MB of heap, as with zod 3), and eight million still
-  take the process down. It matters wherever models from an untrusted source
-  are validated, a server rendering them with `lit-isoflow/render` first of
-  all. Size limits on the model are the actual fix, and a decision of their
-  own (#17).
+  Moving to zod 4 clears the audit finding; it does not by itself close the
+  hole, which is what the size limit below is for.
+
+- **A model is limited to 50 000 elements** (`MAX_MODEL_ELEMENTS`, #17) —
+  **breaking**: a larger model was accepted and is now refused. The limit
+  counts what the views place — nodes, connectors, zones and text boxes, every
+  view added up — and applies as well to each supporting list (`items`,
+  `icons`, `colors`, `views`). Connector anchors are bounded across the model
+  at four per connector on average (200 000). 50 000 is five times what the
+  component can usefully show at once; the stress demo now clamps its request
+  to it.
+
+  This is the actual fix for the advisory above. Validation yields one issue
+  per invalid element with no cap, and zod only cuts that short for arrays
+  declared with a `.max()` — the schema declared none. A million junk items
+  produced a million issues (measured: ~500 MB of heap), eight million took
+  the process down. It matters wherever models from an untrusted source are
+  validated, a server rendering them with `lit-isoflow/render` first of all.
+  Now a model above the limit is refused on its length, before any of its
+  elements is read: one issue, under a millisecond, whatever it holds.
+
+  Two things come with it, both about models _within_ the limit that are wrong
+  everywhere:
+  - **A list stops reporting after 100 issues** and says how many entries it
+    left unchecked. 50 000 junk nodes are several issues each; nobody reads
+    them, and past ~125 000 issues carried by one nested element zod 4 throws
+    a `RangeError` instead of returning an error. The worst model the schema
+    still accepts to look at now costs 428 issues and 8 ms (it was 400 000
+    issues and 256 MB with the limit alone). The first issues, their `path`
+    and their `message` are unchanged.
+  - **The component paints the first five issues** and counts the rest
+    (`… +96`). `model-error` still carries the whole error.
+
+  Validating a valid model returns what it returned. It costs a little more,
+  since elements are now validated one at a time: 10 000 nodes and as many
+  connectors take 7 ms, from 2 — against the hundreds of milliseconds of the
+  render that follows.
 
 ### Fixed
 

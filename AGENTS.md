@@ -102,6 +102,12 @@ src/
 15. **A pulse is runtime state, not model** (`_pulses`, pruned in
     `_resyncScene()`): no `model-updated`, no undo entry, nothing exported.
     Its dash geometry is pure and tested (`getPulseDashes`).
+16. **Every list in the schema goes through `list()`, never a bare
+    `z.array`** (`schemas.js`). It bounds the length (`MAX_MODEL_ELEMENTS`)
+    and stops after 100 issues. A bare array yields one issue per junk entry
+    with no cap: a hostile model exhausted memory (GHSA-mrhx-c7xc-m3w5), and
+    past ~125 000 issues in a nested element zod throws a `RangeError`. A new
+    kind of element also has to be added to the count in `viewsWithinBudget`.
 
 ## How interaction works
 
@@ -143,7 +149,7 @@ Things that bite:
 - `pnpm run test:e2e` builds the demo and loads it in headless Chrome
   (`e2e/smoke.mjs`, no dependency, run by CI): every page loads, and the
   component behaviours that have no pure layer to test — pan, pulse, zoom,
-  model errors, export. A change to the component gets its check there. It
+  model errors, the size limit, export. A change to the component gets its check there. It
   lives outside `test/` because `node --test` runs everything under `test/`.
 - **E2E**: build the demo (`vite build demo`), drive it in an offscreen
   Electron `BrowserWindow`, dispatch real events. Hard-won rules:

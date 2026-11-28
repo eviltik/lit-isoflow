@@ -130,6 +130,14 @@ const result = modelSchema.safeParse(JSON.parse(file));
 if (!result.success) showError(result.error.issues);
 ```
 
+The schema refuses a model above 50 000 elements (`MAX_MODEL_ELEMENTS`: nodes,
+connectors, zones and text boxes of every view added up) on its length alone,
+and a list that is wrong throughout reports its first 100 issues, then says how
+many entries it did not check. So `issues` is always short enough to show, and
+validating a file from anywhere is cheap. What the schema does not bound is the
+size in bytes — an icon is a data URL of any length — so put your own cap on
+the file before `JSON.parse`.
+
 The component validates on its own too: a bad model never throws, it paints the
 error on the canvas and fires `model-error` with the zod issues. Listening to
 that is enough if you just want to surface it in your own UI — validate up front
