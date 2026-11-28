@@ -5,6 +5,40 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **zod 3 → zod 4** (`^4.6.6`, #17). zod 3 is flagged by
+  [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5) and
+  has no fixed release, so every project depending on lit-isoflow carried a
+  high-severity audit finding it could not clear. The model format does not
+  change: a model valid before is valid now, and the other way round, with one
+  exception — a coordinate of `Infinity` was accepted and is now rejected.
+
+  What a host can notice:
+  - The exported `modelSchema` is a zod 4 schema. Code composing it with its
+    own zod 3 schemas has to move to zod 4 too.
+  - `model-error` carries zod 4 issues: messages are worded differently
+    (`Invalid input: expected string, received number` for `Expected string,
+received number`), some codes are renamed (`invalid_string` →
+    `invalid_format`, `invalid_enum_value` → `invalid_value`) and most issues
+    no longer have a `received` field. `path` and `message` are still there,
+    which is all the component itself reads.
+  - The bundle grows by about 35 kB minified (13 kB gzipped): roughly 200 kB
+    in all.
+
+  Stated plainly: **this clears the audit finding, it does not by itself close
+  the hole.** The advisory is about memory exhaustion when a huge array of
+  invalid elements is validated — every element yields an issue, with no cap.
+  zod 4.6.6 only cuts that short for arrays declared with a `.max()`, and the
+  model schema declares none: a million invalid items still produce a million
+  issues (measured: ~500 MB of heap, as with zod 3), and eight million still
+  take the process down. It matters wherever models from an untrusted source
+  are validated, a server rendering them with `lit-isoflow/render` first of
+  all. Size limits on the model are the actual fix, and a decision of their
+  own (#17).
+
 ## [1.1.0] — 2026-07-16
 
 ### Fixed

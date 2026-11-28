@@ -30,7 +30,8 @@ embed it.
 `lit-isoflow` keeps the parts that matter — the isometric projection, the A\*
 connector routing, the model format — and rewrites the view layer as a standard
 web component. Three runtime dependencies (`lit`, `zod`, `pathfinding`), roughly
-140 kB bundled, and it drops into any framework, or none.
+200 kB bundled and minified (60 kB gzipped), and it drops into any framework, or
+none.
 
 ## One component, three modes
 
