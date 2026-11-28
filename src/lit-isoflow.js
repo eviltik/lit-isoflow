@@ -39,6 +39,8 @@ import {
   getBoundingBox,
   getIsoProjectionCss,
   getConnectorDirectionIcon,
+  getConnectorPathLength,
+  getPulseDashes,
   connectorPathTileToGlobal,
   getAnchorTile,
   getTextBoxEndTile,
@@ -67,6 +69,13 @@ import { resolveTheme } from './theme.js';
  * the tallest icon-plus-label stack, so nothing pops out while still on screen.
  */
 const CULL_PADDING = { x: 300, y: 400 };
+
+/**
+ * How many one-shot pulses a connector carries at once. They normally remove
+ * themselves on arrival; the cap matters when nothing can arrive — a hidden
+ * component runs no animation — and a host keeps pulsing for hours.
+ */
+const MAX_PULSES_IN_FLIGHT = 4;
 
 /**
  * Above this many pieces on screen — nodes, their labels, connectors — zoom
@@ -200,6 +209,52 @@ export class LitIsoflow extends LitElement {
 
     .scene-layer.controls {
       pointer-events: none;
+    }
+
+    /* Flow pulse (pulse()): a comet travels the connector once, in
+       durationMs. Each layer is a single dash whose offset runs from
+       --pulse-from to --pulse-to (see getPulseDashes). Pure CSS, no per-frame
+       JS; the pulse removes itself on animationend. The comet leaves at full
+       speed and slows into its destination: an eased start would be spent
+       hidden under the source icon, and read as lag. */
+    .connector-pulse polyline {
+      animation: connector-pulse-travel var(--pulse-duration)
+        cubic-bezier(0.2, 0.4, 0.4, 1) both;
+    }
+
+    /* repeat: a steady stream, so no easing between two laps. */
+    .connector-pulse.flow polyline {
+      animation-timing-function: linear;
+      animation-iteration-count: infinite;
+    }
+
+    @keyframes connector-pulse-travel {
+      from {
+        stroke-dashoffset: var(--pulse-from);
+      }
+      to {
+        stroke-dashoffset: var(--pulse-to);
+      }
+    }
+
+    /* Reduced motion: nothing travels. The whole connector lights up and
+       fades instead, over the same duration. */
+    @media (prefers-reduced-motion: reduce) {
+      .connector-pulse polyline {
+        stroke-dasharray: none;
+        animation-name: connector-pulse-fade;
+        animation-timing-function: ease-in-out;
+      }
+    }
+
+    @keyframes connector-pulse-fade {
+      from,
+      to {
+        opacity: 0;
+      }
+      50% {
+        opacity: 1;
+      }
     }
 
     .lasso {
@@ -372,6 +427,13 @@ export class LitIsoflow extends LitElement {
     this._redoStack = [];
     this._historyOpen = false;
 
+    // Runtime, out-of-model flow pulses: connectorId → the pulses in flight on
+    // that connector. A pulse is an interaction, not a document — it never
+    // touches the model and the headless renderer ignores it (an export is
+    // static). See pulse().
+    this._pulses = new Map();
+    this._pulseSeq = 0;
+
     this._onWindowMouseEvent = this._handleMouseEvent.bind(this);
     this._onWindowTouchStart = this._makeTouchHandler('mousedown');
     this._onWindowTouchMove = this._makeTouchHandler('mousemove');
@@ -445,6 +507,7 @@ export class LitIsoflow extends LitElement {
     window.removeEventListener('keyup', this._onWindowKeyUp);
     window.removeEventListener('blur', this._onWindowBlur);
     clearTimeout(this._modelUpdateTimer);
+    this._pulses.clear();
   }
 
   willUpdate(changed) {
@@ -724,6 +787,77 @@ export class LitIsoflow extends LitElement {
   updateConnector(id, updates) {
     if (!this._scene) return;
     this._sceneFacade().updateConnector(id, updates);
+  }
+
+  /**
+   * Sends a comet along a connector: a bright segment leaves the first
+   * anchor, reaches the last one `durationMs` later, and removes itself.
+   * Runtime only — it never touches the model (so no undo entry, no
+   * `model-updated`, nothing to persist or export).
+   *
+   * `durationMs` is the time of the trip, whatever the connector's length and
+   * the zoom. The comet follows the connector's own path, first anchor to
+   * last — the way its arrow points; `reverse` sends it back (a reply).
+   *
+   * Calls add up: a second pulse on a connector travels behind the first
+   * (the oldest are dropped past MAX_PULSES_IN_FLIGHT, which only happens
+   * when the component is hidden and nothing can finish). `repeat` turns the
+   * comet into a steady stream, one per connector, until `stopPulse()`.
+   *
+   * @param {string} connectorId
+   * @param {{ durationMs?: number, color?: string, glow?: boolean,
+   *   repeat?: boolean, reverse?: boolean }} [options]
+   */
+  pulse(
+    connectorId,
+    { durationMs = 1400, color, glow = false, repeat = false, reverse = false } = {}
+  ) {
+    if (!this._scene) return;
+    if (!this._scene.connectors.some((c) => c.id === connectorId)) return;
+
+    const inFlight = this._pulses.get(connectorId) ?? [];
+    const stream = repeat
+      ? []
+      : inFlight.filter((p) => {
+          return p.repeat;
+        });
+    const comets = inFlight
+      .filter((p) => {
+        return !p.repeat;
+      })
+      .slice(repeat ? -MAX_PULSES_IN_FLIGHT : 1 - MAX_PULSES_IN_FLIGHT);
+
+    this._pulses.set(connectorId, [
+      ...stream,
+      ...comets,
+      { key: ++this._pulseSeq, durationMs, color, glow, repeat, reverse }
+    ]);
+    this.requestUpdate();
+  }
+
+  /**
+   * Removes the pulses in flight on a connector — the way to end a `repeat`
+   * stream. Without an id, clears every connector.
+   *
+   * @param {string} [connectorId]
+   */
+  stopPulse(connectorId) {
+    if (connectorId === undefined) this._pulses.clear();
+    else this._pulses.delete(connectorId);
+    this.requestUpdate();
+  }
+
+  _endPulse(connectorId, key) {
+    const inFlight = this._pulses.get(connectorId);
+    if (!inFlight) return;
+
+    const rest = inFlight.filter((p) => {
+      return p.key !== key;
+    });
+
+    if (rest.length) this._pulses.set(connectorId, rest);
+    else this._pulses.delete(connectorId);
+    this.requestUpdate();
   }
 
   /** Updates a rectangle (color id, from, to). */
@@ -1021,6 +1155,14 @@ export class LitIsoflow extends LitElement {
   _resyncScene() {
     this._scene = deriveScene(this._workingModel, this.viewId || undefined);
 
+    // A pulse cannot outlive its connector.
+    for (const id of this._pulses.keys()) {
+      const alive = this._scene.connectors.some((c) => {
+        return c.id === id;
+      });
+      if (!alive) this._pulses.delete(id);
+    }
+
     // The working model only changes through here, so this is where the id
     // indexes go stale. They are rebuilt on the next lookup, not now: a host
     // can mutate dozens of times between two frames, and one index per frame
@@ -1229,6 +1371,24 @@ export class LitIsoflow extends LitElement {
 
     const mode = interactionModes[this._mode.type];
     if (!mode) return;
+
+    // Un mousemove sans bouton enfoncé alors qu'un mousedown est encore armé
+    // signifie que le mouseup a été avalé : drag HTML5 natif au-dessus de la
+    // scène (le navigateur supprime les mouse events pendant le dnd), ou
+    // mouseup relâché hors de la fenêtre. Sans garde, _mouse.mousedown reste
+    // armé et chaque mousemove est interprété comme un pan en cours (#11). On
+    // traite ce mousemove fantôme comme le mouseup manquant pour désarmer.
+    if (event.type === 'mousemove' && event.buttons === 0 && this._mouse.mousedown) {
+      this._handleMouseEvent({
+        type: 'mouseup',
+        clientX: event.clientX,
+        clientY: event.clientY,
+        shiftKey: event.shiftKey,
+        composedPath: event.composedPath?.bind(event),
+        target: event.target
+      });
+      return;
+    }
 
     // Shift = sélection additive (#5) : les modes le lisent via la façade.
     this._shiftHeld = event.shiftKey === true;
@@ -1733,6 +1893,8 @@ export class LitIsoflow extends LitElement {
 
     const directionIcon = getConnectorDirectionIcon(connector.path.tiles);
 
+    const pulses = this._pulses.get(connector.id);
+
     return html`
       <div class="projected" style=${styleMap(styles)}>
         <svg
@@ -1762,6 +1924,23 @@ export class LitIsoflow extends LitElement {
             fill="none"
           ></polyline>
           ${
+            pulses
+              ? repeat(
+                  pulses,
+                  (pulse) => {
+                    return pulse.key;
+                  },
+                  (pulse) => {
+                    return this._renderConnectorPulse(connector, pulse, {
+                      points,
+                      widthPx,
+                      color
+                    });
+                  }
+                )
+              : nothing
+          }
+          ${
             directionIcon
               ? svg`
               <g transform="translate(${directionIcon.x}, ${directionIcon.y})">
@@ -1779,6 +1958,63 @@ export class LitIsoflow extends LitElement {
           }
         </svg>
       </div>
+    `;
+  }
+
+  /**
+   * One pulse() comet: dashes stacked on the connector's path. From the back:
+   * an optional halo (wide translucent strokes — a filter would be
+   * recomputed every frame), a translucent tail, a solid body, a white head.
+   * Every layer but the halo stays within the connector's own width, so the
+   * comet reads as light running inside the line, on either theme.
+   */
+  _renderConnectorPulse(connector, pulse, { points, widthPx, color }) {
+    const dashes = getPulseDashes({
+      pathLength: getConnectorPathLength(connector.path.tiles),
+      strokeWidth: widthPx,
+      reverse: pulse.reverse
+    });
+
+    const core = pulse.color ?? getColorVariant(color.value, 'light', { grade: 1 });
+    const halo = pulse.color ?? getColorVariant(color.value, 'dark', { grade: 1 });
+
+    const layers = [
+      ...(pulse.glow
+        ? [
+            { dash: dashes.tail, stroke: halo, width: 4.2, opacity: 0.08 },
+            { dash: dashes.tail, stroke: halo, width: 3.1, opacity: 0.14 },
+            { dash: dashes.tail, stroke: halo, width: 2.1, opacity: 0.24 }
+          ]
+        : []),
+      { dash: dashes.tail, stroke: core, width: 1, opacity: 0.45 },
+      { dash: dashes.body, stroke: core, width: 1, opacity: 1 },
+      { dash: dashes.head, stroke: '#fff', width: 0.6, opacity: 0.95 }
+    ];
+
+    return svg`
+      <g
+        class="connector-pulse ${pulse.repeat ? 'flow' : ''}"
+        style="--pulse-duration: ${pulse.durationMs}ms"
+        @animationend=${() => {
+          this._endPulse(connector.id, pulse.key);
+        }}
+      >
+        ${layers.map((layer) => {
+          return svg`
+            <polyline
+              points=${points}
+              stroke=${layer.stroke}
+              stroke-width=${widthPx * layer.width}
+              stroke-opacity=${layer.opacity}
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-dasharray=${layer.dash.dasharray}
+              style="--pulse-from: ${layer.dash.from}px; --pulse-to: ${layer.dash.to}px"
+              fill="none"
+            ></polyline>
+          `;
+        })}
+      </g>
     `;
   }
 

@@ -7,6 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`pulse(connectorId, options?)` / `stopPulse(connectorId?)`** (#13). Sends
+  a comet along a connector — a bright segment with a fading tail that leaves
+  the first anchor, reaches the last one `durationMs` later (default 1400),
+  and removes itself. Built for real-time viewers signalling a message
+  travelling an edge: a request in flight, an agent streaming. `durationMs` is
+  the time of the trip, whatever the connector's length and the zoom. Options:
+  `color` (default: a light variant of the connector's own colour, which reads
+  as light running inside the line on both themes), `glow` (a halo around the
+  comet), `reverse` (last anchor to first — a reply), `repeat` (a steady
+  stream, one per connector, until `stopPulse()`). Calls add up: a second
+  pulse on a busy connector travels behind the first, each finishing its own
+  trip.
+
+  Deliberately **runtime, not model**: it fires no `model-updated`, adds no
+  undo entry, and the headless renderer ignores it, because a pulse is an
+  interaction, not a document (an export is static). The animation is pure
+  CSS — one dash per layer, its `stroke-dashoffset` swept once over the path —
+  with no per-frame JS and no filter (the halo is stacked translucent strokes;
+  a `drop-shadow` would be recomputed every frame). Under
+  `prefers-reduced-motion` nothing travels: the connector lights up and fades
+  over the same duration.
+
+  A first cut, never released, scrolled a dashed pattern over the whole
+  connector for `durationMs`. It did not read as a message: same colour as the
+  line, no start and no arrival, a duration unrelated to the distance — a
+  selection outline that flickered. The comet replaces it.
+
+  Hosts driving frequent state changes should reach for the existing
+  `updateConnector`/`updateItem` mutations rather than replacing the whole
+  `model`: they patch in place, keep the camera (no re-fit), and only re-render
+  what changed.
+
+- **Pulse demo** (`demo/pulse/`): request and reply, fan-out, live traffic and
+  a steady stream on a small request path, with the duration, colour, glow and
+  direction to play with. Until now nothing in the demos called `pulse()`.
+
+### Fixed
+
+- **The scene no longer pans by itself after a native HTML5 drag over it**
+  (#11). The mouse listeners live on `window`; during a native drag & drop
+  (e.g. dragging a dockview tab across an embedded readonly viewer) the browser
+  swallows mouse events, so a `mousedown` seen before the drag never gets its
+  matching `mouseup`. `_mouse.mousedown` stayed armed and every later
+  `mousemove` read as an ongoing pan, following the cursor with no button
+  held until the next click. Guard: a `mousemove` carrying `buttons === 0`
+  while a mousedown is still armed is treated as the missing `mouseup` and
+  disarms the state. This also covers a `mouseup` released outside the window,
+  the same class of lost-event bug.
+
 ### Performance
 
 - **Zooming a large diagram no longer lags** (#19). Zooming with every node on
