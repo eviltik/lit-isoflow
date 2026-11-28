@@ -7,7 +7,7 @@ export default [
   lit.configs['flat/recommended'],
   prettier,
   {
-    files: ['src/**/*.js', 'demo/**/*.js', 'test/**/*.js'],
+    files: ['src/**/*.js', 'demo/**/*.js', 'test/**/*.js', 'e2e/**/*.mjs'],
     languageOptions: {
       ecmaVersion: 2023,
       sourceType: 'module',
@@ -34,7 +34,11 @@ export default [
         requestAnimationFrame: 'readonly',
         setTimeout: 'readonly',
         clearTimeout: 'readonly',
-        console: 'readonly'
+        console: 'readonly',
+        // e2e/ runs in Node and drives a browser
+        process: 'readonly',
+        fetch: 'readonly',
+        WebSocket: 'readonly'
       }
     },
     rules: {
