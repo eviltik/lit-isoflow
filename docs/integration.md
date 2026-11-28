@@ -261,8 +261,15 @@ the main side, and let every window share one copy:
 let packs;
 ipcMain.handle('isoflow:icons', async (_e, name) => {
   packs ??= new Map();
-  packs.get(name) ?? packs.set(name, await import(`@isoflow/isopacks/dist/${name}`));
-  return packs.get(name).default.icons;
+
+  if (!packs.has(name)) {
+    // The packs are CommonJS bundles exporting `{ default }`. Node hands that
+    // whole object over as the import's default; a bundler may unwrap it first.
+    const mod = await import(`@isoflow/isopacks/dist/${name}.js`);
+    packs.set(name, mod.default.default ?? mod.default);
+  }
+
+  return packs.get(name).icons;
 });
 ```
 

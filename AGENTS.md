@@ -82,6 +82,26 @@ src/
 10. **The component never mutates the model you hand it** (works on a
     `structuredClone`), and a bad model never throws — it paints the error
     and fires `model-error`.
+11. **A render path never searches the model arrays.** Nodes read their model
+    item and icon through `_modelItem()` / `_icon()`, id indexes invalidated
+    in `_resyncScene()` and rebuilt on first use. A `find` per node made a
+    render cost (nodes on screen × nodes in the model): 120–170 ms per zoom
+    step at 5 000 nodes. Anything that replaces `_workingModel` must go
+    through `_resyncScene()`, or the indexes go stale with no error.
+12. **No CSS `transform` per node.** Icons are placed by `left`/`bottom`, node
+    labels by the zero-width `.label-slot`. A transform per element is one
+    more paint property for the browser to track per node, and layerization
+    is what remained once the script was fast. The slot has no width on
+    purpose: `exportPng` crops on every element with a non-empty box.
+13. **Zoom and `fit()` glide only on a light scene** (`ANIMATED_MAX_PIECES`:
+    nodes on screen + their labels + connectors). The CSS transition
+    re-layerizes every scene layer at each step — free at 1 000 pieces,
+    ruinous at 5 000. Do not make it unconditional again.
+14. **`import * as z from 'zod'`, never `import { z }`.** zod 4's `z` export
+    carries every locale; esbuild ships it whole (561 kB against 199).
+15. **A pulse is runtime state, not model** (`_pulses`, pruned in
+    `_resyncScene()`): no `model-updated`, no undo entry, nothing exported.
+    Its dash geometry is pure and tested (`getPulseDashes`).
 
 ## How interaction works
 
@@ -105,6 +125,10 @@ Things that bite:
   is what lets a zone under an icon be dragged). `DRAG_ITEMS` takes an array.
 - Undo/redo is gesture-level: `_beforeMutation` snapshots once per gesture
   (`_historyOpen`), closed on mouseup — N mutations in one drag are one undo.
+- The mouse listeners live on `window`, and a `mouseup` can be lost: a native
+  HTML5 drag swallows it, and so does a release outside the window. A
+  `mousemove` with `buttons === 0` while a mousedown is armed is treated as
+  that missing `mouseup`.
 
 ## Testing
 
@@ -128,12 +152,35 @@ true`), not on `window` — `isRendererInteraction` fails otherwise.
     prove stacking — compare DOM layer order (`compareDocumentPosition`).
   - The screenshot is evidence: capture and _look at it_; counters alone have
     lied (a "working" feature selecting via the wrong geometry).
+- Without Electron, headless Chrome driven over the DevTools protocol does
+  the same job (`--remote-debugging-port`, `Runtime.evaluate`,
+  `Page.captureScreenshot`). Two traps:
+  - **CSS animations do not advance under `--virtual-time-budget`.** Anything
+    waiting on `animationend` needs real time; to capture a frame mid-flight,
+    pause the animation and set `currentTime` (`getAnimations()`).
+  - **A build that passes says nothing about the demos.** A bundler upgrade
+    once left all three crashing on load with a green build: load the pages
+    and read the exceptions.
+- **Performance is measured, not argued.** Drive the stress demo: every node
+  on screen, a burst of zoom steps 60 ms apart, frame rate and worst frame;
+  run master and the branch back to back. A CPU profile gives the script
+  hotspots, a `devtools.timeline` trace the browser's share (Layerize,
+  Paint). A rendering change is checked pixel by pixel against master.
 
 ## Workflow
 
 - One branch per issue, PR titled for the change, body explains _why_, ends
   with `Closes #N`. CI green, then **the maintainer tests the demos by hand
   before merging** — do not merge on your own initiative.
+- **Everything published on GitHub is in English**: issue and PR titles and
+  bodies, comments, commit and merge messages.
+- PRs are **squash-merged**, subject `type: summary (#PR)`. Never delete the
+  base branch of a stacked PR before retargeting it: GitHub closes the PR.
+- **The lockfile is written with pnpm 9**, the version CI installs with
+  (`npx pnpm@9 …`). `pnpm update` also rewrites the ranges of runtime
+  dependencies in `package.json`: put back the ones you did not mean to move.
+- A new demo page has to be declared in `demo/vite.config.js` and linked from
+  `demo/index.html`, or it silently vanishes from the build.
 - **Everything for one change — code, CHANGELOG, README, docs — lands on that
   change's own branch, in the same commit or right beside it.** Do not write
   the code on a feature branch and the docs somewhere else "for convenience":
