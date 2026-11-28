@@ -292,17 +292,36 @@ camera (no re-fit), and only the elements that actually changed re-render — th
 rest is memoised by object identity, so a scene of a few nodes or a few
 thousand costs the same per update.
 
-**Signal flow with `pulse()`.** To show a message travelling a connector, play
-a one-shot flow animation rather than toggling styles by hand:
+**Signal flow with `pulse()`.** To show a message travelling a connector, send
+a comet along it rather than toggling styles by hand:
 
 ```js
-diagram.pulse(connectorId, { durationMs: 1400, glow: true });
-// or a coloured flow: diagram.pulse(id, { color: '#22d3ee', glow: true });
+diagram.pulse(connectorId); // first anchor → last anchor, 1400 ms
+diagram.pulse(connectorId, { reverse: true }); // the reply comes back
+diagram.pulse(connectorId, { durationMs: 600, color: '#22d3ee', glow: true });
 ```
 
-Dashes scroll along the connector from→to for `durationMs`, then it clears
-itself. It is **runtime, not model**: it fires no `model-updated`, adds no undo
-entry, and the headless renderer ignores it — a pulse is an interaction, not a
+The comet leaves the first anchor and reaches the last one `durationMs` later,
+then removes itself: the duration is the time of the trip, whatever the
+connector's length and the zoom. To chain connectors — a request crossing three
+hops — fire the next one a little before the previous has finished (around 80 %
+of its duration), which is when its head arrives.
+
+Calls add up. If messages arrive faster than they travel, each comet finishes
+its own trip behind the previous one; nothing is cut short. For something that
+has no beginning and no end — an agent streaming — ask for a steady stream and
+stop it yourself:
+
+```js
+diagram.pulse(connectorId, { repeat: true });
+// …later
+diagram.stopPulse(connectorId);
+```
+
+It is **runtime, not model**: it fires no `model-updated`, adds no undo entry,
+and the headless renderer ignores it — a pulse is an interaction, not a
 document, so it never leaks into an exported SVG or PDF. The animation is pure
-CSS and stills under `prefers-reduced-motion`. `glow` adds a soft halo that
-reads best on the dark theme.
+CSS; under `prefers-reduced-motion` nothing travels, the connector lights up
+and fades instead. `glow` adds a halo around the comet. The
+[pulse demo](https://eviltik.github.io/lit-isoflow/pulse/) has all of it to
+play with.
