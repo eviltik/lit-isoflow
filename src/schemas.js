@@ -3,7 +3,10 @@
  * The parsed model is the single source of truth consumed by <lit-isoflow>;
  * its JSON shape is interchangeable with Isoflow/FossFLOW exports.
  */
-import { z } from 'zod';
+// A namespace import, not `import { z }`: zod 4's `z` export is an object
+// holding every locale and every schema type, which bundlers that do not
+// tree-shake through it (esbuild) ship whole — 560 kB instead of 200.
+import * as z from 'zod';
 
 export const coordsSchema = z.object({
   x: z.number(),
