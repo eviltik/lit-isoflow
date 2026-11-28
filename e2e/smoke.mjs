@@ -173,12 +173,12 @@ const launchChrome = async () => {
   };
 
   const stop = async () => {
-    // Chrome writes to its profile until it is gone: wait for the exit, or
-    // the removal races it.
+    // Ask Chrome to close rather than kill it: killed, its child processes
+    // keep writing to the profile for a moment and the removal races them.
     const exited = new Promise((done) => chrome.once('exit', done));
-    chrome.kill();
+    send('Browser.close');
     await exited;
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   };
 
   return { run, open, stop };
