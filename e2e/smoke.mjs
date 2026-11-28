@@ -14,7 +14,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -62,6 +62,7 @@ const serveDemo = async () => {
     { cwd: ROOT, stdio: 'ignore' }
   );
   const origin = `http://localhost:${port}`;
+  process.once('exit', () => server.kill());
 
   await until(
     () =>
@@ -84,27 +85,46 @@ const launchChrome = async () => {
     [
       '--headless=new',
       '--disable-gpu',
+      '--no-first-run',
+      '--no-default-browser-check',
       '--window-size=1400,900',
       '--remote-debugging-port=0',
       `--user-data-dir=${profile}`,
-      // CI runners forbid the user namespaces Chrome's sandbox needs.
-      ...(process.env.CI ? ['--no-sandbox'] : []),
+      // CI runners forbid the user namespaces Chrome's sandbox needs, and
+      // give /dev/shm too little room for it.
+      ...(process.env.CI ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
       'about:blank'
     ],
-    { stdio: 'ignore' }
+    { stdio: ['ignore', 'ignore', 'pipe'] }
   );
 
+  // Whatever happens next, do not leave a browser behind.
+  process.once('exit', () => chrome.kill());
+
+  // Kept for the day Chrome does not start: a bare timeout says nothing.
+  let chromeErrors = '';
+  chrome.stderr.on('data', (chunk) => {
+    chromeErrors = (chromeErrors + chunk).slice(-4000);
+  });
+  let exitCode = null;
+  chrome.once('exit', (code) => {
+    exitCode = code ?? 'killed';
+  });
+
   // Port 0 lets Chrome pick a free port; it writes the choice to this file.
+  const portFile = join(profile, 'DevToolsActivePort');
   const debugPort = await until(
     () => {
-      try {
-        return readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
-      } catch {
-        return null;
+      if (exitCode !== null) {
+        throw new Error(`Chrome exited (${exitCode}) before starting`);
       }
+
+      return existsSync(portFile) && readFileSync(portFile, 'utf8').split('\n')[0];
     },
-    { what: 'Chrome to start' }
-  );
+    { timeoutMs: 60000, what: 'Chrome to start' }
+  ).catch((error) => {
+    throw new Error(`${error.message}\n${chromeErrors}`);
+  });
 
   const targets = await fetch(`http://127.0.0.1:${debugPort}/json`).then((r) => r.json());
   const socket = new WebSocket(
