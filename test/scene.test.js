@@ -58,6 +58,39 @@ test('schema: a well-formed model parses, a malformed one does not', () => {
   assert.ok(!modelSchema.safeParse({ ...INITIAL_DATA, ...broken }).success);
 });
 
+test('schema: an issue says where the model is wrong', () => {
+  const broken = makeModel();
+  broken.items[0].name = 42;
+  broken.views[0].items[0].tile = { x: 1 };
+
+  const result = modelSchema.safeParse({ ...INITIAL_DATA, ...broken });
+  const paths = result.error.issues.map((issue) => issue.path.join('.'));
+
+  assert.deepEqual(paths.sort(), ['items.0.name', 'views.0.items.0.tile.y']);
+  for (const issue of result.error.issues) {
+    assert.equal(typeof issue.message, 'string');
+  }
+});
+
+test('schema: a coordinate has to be a finite number', () => {
+  for (const x of [Infinity, -Infinity, NaN, '3']) {
+    const model = makeModel();
+    model.views[0].items[0].tile = { x, y: 0 };
+
+    assert.ok(!modelSchema.safeParse({ ...INITIAL_DATA, ...model }).success, String(x));
+  }
+});
+
+test('schema: keys the format does not know are dropped, not rejected', () => {
+  const model = makeModel();
+  model.views[0].items[0].somethingElse = true;
+
+  const parsed = modelSchema.parse({ ...INITIAL_DATA, ...model, vendorExtension: 1 });
+
+  assert.ok(!('vendorExtension' in parsed));
+  assert.ok(!('somethingElse' in parsed.views[0].items[0]));
+});
+
 test('schema: an Isoflow/FossFLOW export round-trips through the schema', () => {
   const model = makeModel();
   const parsed = modelSchema.parse({ ...INITIAL_DATA, ...model });

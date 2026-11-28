@@ -116,6 +116,11 @@ Things that bite:
 - Unit tests target the pure layers (`geometry`, `scene`, `render-svg`,
   exported helpers from `modes.js`). The component itself is exercised
   end-to-end.
+- `pnpm run test:e2e` builds the demo and loads it in headless Chrome
+  (`e2e/smoke.mjs`, no dependency, run by CI): every page loads, and the
+  component behaviours that have no pure layer to test — pan, pulse, zoom,
+  model errors, export. A change to the component gets its check there. It
+  lives outside `test/` because `node --test` runs everything under `test/`.
 - **E2E**: build the demo (`vite build demo`), drive it in an offscreen
   Electron `BrowserWindow`, dispatch real events. Hard-won rules:
   - Aim at tiles **closed-loop**: `screenToIso` floors, so probe the affine

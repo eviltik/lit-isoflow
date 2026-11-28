@@ -408,6 +408,7 @@ cd lit-isoflow
 pnpm install
 pnpm run demo     # the demo doubles as the manual test bench
 pnpm run check    # lint + formatting + unit tests
+pnpm run test:e2e # builds the demo and loads it in headless Chrome
 ```
 
 There is no build step: `src/` is plain ES modules with JSDoc types, and that is

@@ -16,9 +16,10 @@
     "demo": "vite demo --open",
     "build:demo": "vite build demo --base=./ --outDir=../dist-demo --emptyOutDir",
     "test": "node --test",
-    "lint": "eslint src demo test",
-    "format": "prettier --write 'src/**/*.js' 'test/**/*.js' 'demo/*.js' 'demo/*.html' '*.md' eslint.config.js",
-    "format:check": "prettier --check 'src/**/*.js' 'test/**/*.js' 'demo/*.js'",
+    "test:e2e": "pnpm run build:demo && node e2e/smoke.mjs",
+    "lint": "eslint src demo test e2e",
+    "format": "prettier --write 'src/**/*.js' 'test/**/*.js' 'e2e/*.mjs' 'demo/*.js' 'demo/*.html' '*.md' eslint.config.js",
+    "format:check": "prettier --check 'src/**/*.js' 'test/**/*.js' 'e2e/*.mjs' 'demo/*.js'",
     "check": "pnpm run lint && pnpm run format:check && pnpm run test"
   },
   "keywords": [

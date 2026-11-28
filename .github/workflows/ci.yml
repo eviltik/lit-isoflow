@@ -33,3 +33,8 @@ jobs:
 
       - name: Build demo
         run: pnpm run build:demo
+
+      # The demo loaded in a real browser: what lint, unit tests and a green
+      # build cannot see. Uses the Chrome that ships with the runner.
+      - name: Browser smoke test
+        run: node e2e/smoke.mjs
