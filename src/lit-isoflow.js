@@ -33,12 +33,14 @@ import {
   INITIAL_DATA
 } from './config.js';
 import { modelSchema } from './schemas.js';
-import { deriveScene, resolveColor, resolveModelItem, resolveIcon } from './scene.js';
+import { deriveScene, resolveColor } from './scene.js';
 import {
   getTilePosition,
   getBoundingBox,
   getIsoProjectionCss,
   getConnectorDirectionIcon,
+  getConnectorPathLength,
+  getPulseDashes,
   connectorPathTileToGlobal,
   getAnchorTile,
   getTextBoxEndTile,
@@ -68,6 +70,25 @@ import { resolveTheme } from './theme.js';
  */
 const CULL_PADDING = { x: 300, y: 400 };
 
+/**
+ * How many one-shot pulses a connector carries at once. They normally remove
+ * themselves on arrival; the cap matters when nothing can arrive — a hidden
+ * component runs no animation — and a host keeps pulsing for hours.
+ */
+const MAX_PULSES_IN_FLIGHT = 4;
+
+/**
+ * Above this many pieces on screen — nodes, their labels, connectors — zoom
+ * and fit() jump instead of gliding. The 0.25 s CSS transition makes the
+ * browser lift every scene layer into a layer of its own and lay it out
+ * again, at each step: free up to about 1 000 bare nodes (60 fps), 43 fps at
+ * 2 000, 30 fps at 5 000 with frames of 140 ms — while the same zoom without
+ * the transition holds 56 fps. A labelled node weighs about two bare ones, a
+ * connector about one. A jump that follows the wheel beats a glide that lags
+ * behind it.
+ */
+const ANIMATED_MAX_PIECES = 1000;
+
 const getStartingMode = (editorMode) => {
   switch (editorMode) {
     case 'EDITABLE':
@@ -87,6 +108,17 @@ const stripComments = (node) => {
     if (child.nodeType === Node.COMMENT_NODE) child.remove();
     else stripComments(child);
   }
+};
+
+/** id → element, the first one winning on a duplicate id, as `find` would. */
+const indexById = (values) => {
+  const index = new Map();
+
+  for (const value of values) {
+    if (!index.has(value.id)) index.set(value.id, value);
+  }
+
+  return index;
 };
 
 const INITIAL_MOUSE = {
@@ -179,6 +211,52 @@ export class LitIsoflow extends LitElement {
       pointer-events: none;
     }
 
+    /* Flow pulse (pulse()): a comet travels the connector once, in
+       durationMs. Each layer is a single dash whose offset runs from
+       --pulse-from to --pulse-to (see getPulseDashes). Pure CSS, no per-frame
+       JS; the pulse removes itself on animationend. The comet leaves at full
+       speed and slows into its destination: an eased start would be spent
+       hidden under the source icon, and read as lag. */
+    .connector-pulse polyline {
+      animation: connector-pulse-travel var(--pulse-duration)
+        cubic-bezier(0.2, 0.4, 0.4, 1) both;
+    }
+
+    /* repeat: a steady stream, so no easing between two laps. */
+    .connector-pulse.flow polyline {
+      animation-timing-function: linear;
+      animation-iteration-count: infinite;
+    }
+
+    @keyframes connector-pulse-travel {
+      from {
+        stroke-dashoffset: var(--pulse-from);
+      }
+      to {
+        stroke-dashoffset: var(--pulse-to);
+      }
+    }
+
+    /* Reduced motion: nothing travels. The whole connector lights up and
+       fades instead, over the same duration. */
+    @media (prefers-reduced-motion: reduce) {
+      .connector-pulse polyline {
+        stroke-dasharray: none;
+        animation-name: connector-pulse-fade;
+        animation-timing-function: ease-in-out;
+      }
+    }
+
+    @keyframes connector-pulse-fade {
+      from,
+      to {
+        opacity: 0;
+      }
+      50% {
+        opacity: 1;
+      }
+    }
+
     .lasso {
       position: absolute;
       pointer-events: none;
@@ -206,8 +284,8 @@ export class LitIsoflow extends LitElement {
 
     .node-icon {
       position: absolute;
+      bottom: 0;
       pointer-events: none;
-      transform: translate(-50%, -100%);
     }
 
     .node-icon-flat-wrapper {
@@ -223,6 +301,23 @@ export class LitIsoflow extends LitElement {
     .label-line {
       position: absolute;
       pointer-events: none;
+    }
+
+    /* Centres a node's label on its anchor by layout rather than by a
+       transform per label. The slot has no width — the label overflows it
+       equally on both sides — so it adds nothing to what exportPng measures. */
+    .label-slot {
+      position: absolute;
+      left: 0;
+      width: 0;
+      display: flex;
+      justify-content: center;
+    }
+
+    .label-slot .label-box {
+      position: static;
+      transform: none;
+      flex: none;
     }
 
     .label-box {
@@ -322,6 +417,8 @@ export class LitIsoflow extends LitElement {
 
     this._scene = null;
     this._workingModel = null;
+    this._modelItemsById = null;
+    this._iconsById = null;
     this._mouse = INITIAL_MOUSE;
     this._prevModeType = null;
     this._hasFitted = false;
@@ -329,6 +426,13 @@ export class LitIsoflow extends LitElement {
     this._undoStack = [];
     this._redoStack = [];
     this._historyOpen = false;
+
+    // Runtime, out-of-model flow pulses: connectorId → the pulses in flight on
+    // that connector. A pulse is an interaction, not a document — it never
+    // touches the model and the headless renderer ignores it (an export is
+    // static). See pulse().
+    this._pulses = new Map();
+    this._pulseSeq = 0;
 
     this._onWindowMouseEvent = this._handleMouseEvent.bind(this);
     this._onWindowTouchStart = this._makeTouchHandler('mousedown');
@@ -403,6 +507,7 @@ export class LitIsoflow extends LitElement {
     window.removeEventListener('keyup', this._onWindowKeyUp);
     window.removeEventListener('blur', this._onWindowBlur);
     clearTimeout(this._modelUpdateTimer);
+    this._pulses.clear();
   }
 
   willUpdate(changed) {
@@ -682,6 +787,77 @@ export class LitIsoflow extends LitElement {
   updateConnector(id, updates) {
     if (!this._scene) return;
     this._sceneFacade().updateConnector(id, updates);
+  }
+
+  /**
+   * Sends a comet along a connector: a bright segment leaves the first
+   * anchor, reaches the last one `durationMs` later, and removes itself.
+   * Runtime only — it never touches the model (so no undo entry, no
+   * `model-updated`, nothing to persist or export).
+   *
+   * `durationMs` is the time of the trip, whatever the connector's length and
+   * the zoom. The comet follows the connector's own path, first anchor to
+   * last — the way its arrow points; `reverse` sends it back (a reply).
+   *
+   * Calls add up: a second pulse on a connector travels behind the first
+   * (the oldest are dropped past MAX_PULSES_IN_FLIGHT, which only happens
+   * when the component is hidden and nothing can finish). `repeat` turns the
+   * comet into a steady stream, one per connector, until `stopPulse()`.
+   *
+   * @param {string} connectorId
+   * @param {{ durationMs?: number, color?: string, glow?: boolean,
+   *   repeat?: boolean, reverse?: boolean }} [options]
+   */
+  pulse(
+    connectorId,
+    { durationMs = 1400, color, glow = false, repeat = false, reverse = false } = {}
+  ) {
+    if (!this._scene) return;
+    if (!this._scene.connectors.some((c) => c.id === connectorId)) return;
+
+    const inFlight = this._pulses.get(connectorId) ?? [];
+    const stream = repeat
+      ? []
+      : inFlight.filter((p) => {
+          return p.repeat;
+        });
+    const comets = inFlight
+      .filter((p) => {
+        return !p.repeat;
+      })
+      .slice(repeat ? -MAX_PULSES_IN_FLIGHT : 1 - MAX_PULSES_IN_FLIGHT);
+
+    this._pulses.set(connectorId, [
+      ...stream,
+      ...comets,
+      { key: ++this._pulseSeq, durationMs, color, glow, repeat, reverse }
+    ]);
+    this.requestUpdate();
+  }
+
+  /**
+   * Removes the pulses in flight on a connector — the way to end a `repeat`
+   * stream. Without an id, clears every connector.
+   *
+   * @param {string} [connectorId]
+   */
+  stopPulse(connectorId) {
+    if (connectorId === undefined) this._pulses.clear();
+    else this._pulses.delete(connectorId);
+    this.requestUpdate();
+  }
+
+  _endPulse(connectorId, key) {
+    const inFlight = this._pulses.get(connectorId);
+    if (!inFlight) return;
+
+    const rest = inFlight.filter((p) => {
+      return p.key !== key;
+    });
+
+    if (rest.length) this._pulses.set(connectorId, rest);
+    else this._pulses.delete(connectorId);
+    this.requestUpdate();
   }
 
   /** Updates a rectangle (color id, from, to). */
@@ -978,6 +1154,42 @@ export class LitIsoflow extends LitElement {
 
   _resyncScene() {
     this._scene = deriveScene(this._workingModel, this.viewId || undefined);
+
+    // A pulse cannot outlive its connector.
+    for (const id of this._pulses.keys()) {
+      const alive = this._scene.connectors.some((c) => {
+        return c.id === id;
+      });
+      if (!alive) this._pulses.delete(id);
+    }
+
+    // The working model only changes through here, so this is where the id
+    // indexes go stale. They are rebuilt on the next lookup, not now: a host
+    // can mutate dozens of times between two frames, and one index per frame
+    // is enough.
+    this._modelItemsById = null;
+    this._iconsById = null;
+  }
+
+  /**
+   * The model item (name, description, icon id) behind a view item.
+   *
+   * Every node on screen asks for its model item and its icon on every
+   * render. Searching the arrays made a render cost (nodes on screen × nodes
+   * in the model): 120–170 ms per zoom step at 5 000 nodes, three quarters of
+   * it in the search.
+   */
+  _modelItem(id) {
+    this._modelItemsById ??= indexById(this._workingModel.items);
+    return this._modelItemsById.get(id) ?? null;
+  }
+
+  /** The icon a model item points at. */
+  _icon(iconId) {
+    if (!iconId) return null;
+
+    this._iconsById ??= indexById(this._workingModel.icons);
+    return this._iconsById.get(iconId) ?? null;
   }
 
   _afterMutation() {
@@ -1159,6 +1371,24 @@ export class LitIsoflow extends LitElement {
 
     const mode = interactionModes[this._mode.type];
     if (!mode) return;
+
+    // Un mousemove sans bouton enfoncé alors qu'un mousedown est encore armé
+    // signifie que le mouseup a été avalé : drag HTML5 natif au-dessus de la
+    // scène (le navigateur supprime les mouse events pendant le dnd), ou
+    // mouseup relâché hors de la fenêtre. Sans garde, _mouse.mousedown reste
+    // armé et chaque mousemove est interprété comme un pan en cours (#11). On
+    // traite ce mousemove fantôme comme le mouseup manquant pour désarmer.
+    if (event.type === 'mousemove' && event.buttons === 0 && this._mouse.mousedown) {
+      this._handleMouseEvent({
+        type: 'mouseup',
+        clientX: event.clientX,
+        clientY: event.clientY,
+        shiftKey: event.shiftKey,
+        composedPath: event.composedPath?.bind(event),
+        target: event.target
+      });
+      return;
+    }
 
     // Shift = sélection additive (#5) : les modes le lisent via la façade.
     this._shiftHeld = event.shiftKey === true;
@@ -1428,6 +1658,19 @@ export class LitIsoflow extends LitElement {
     };
   }
 
+  /** Is what is on screen light enough for zoom and fit() to glide? */
+  _canAnimate(visibleItems) {
+    let pieces = visibleItems.length + this._scene.connectors.length;
+    if (pieces > ANIMATED_MAX_PIECES) return false;
+
+    for (const item of visibleItems) {
+      const modelItem = this._modelItem(item.id);
+      if (modelItem?.name || modelItem?.description) pieces++;
+    }
+
+    return pieces <= ANIMATED_MAX_PIECES;
+  }
+
   /** Is this tile's node worth mounting? */
   _isVisible(tile, bounds) {
     if (!bounds) return true;
@@ -1465,7 +1708,9 @@ export class LitIsoflow extends LitElement {
 
     return html`
       <div
-        class="container ${this._animated ? 'animated' : ''}"
+        class="container ${
+          this._animated && this._canAnimate(visibleItems) ? 'animated' : ''
+        }"
         style=${styleMap({
           backgroundColor: this.backgroundColor || theme.background,
           cursor: this._cursorCss,
@@ -1518,14 +1763,10 @@ export class LitIsoflow extends LitElement {
               // actually changed. Without it, every node in the view was rebuilt
               // on every frame — 163 ms per frame at 10 000 nodes, whether or not
               // anything had moved.
-              const modelItem = resolveModelItem(this._workingModel, item.id);
-              const icon = modelItem
-                ? resolveIcon(this._workingModel, modelItem.icon)
-                : undefined;
+              const modelItem = this._modelItem(item.id);
+              const icon = modelItem ? this._icon(modelItem.icon) : undefined;
 
-              return guard([item, modelItem, icon, this._theme], () =>
-                this._renderNode(item)
-              );
+              return guard([item, modelItem, icon, theme], () => this._renderNode(item));
             }
           )}
         </div>
@@ -1542,11 +1783,9 @@ export class LitIsoflow extends LitElement {
             visibleItems,
             (item) => `label:${item.id}`,
             (item) => {
-              const modelItem = resolveModelItem(this._workingModel, item.id);
+              const modelItem = this._modelItem(item.id);
 
-              return guard([item, modelItem, this._theme], () =>
-                this._renderNodeLabel(item)
-              );
+              return guard([item, modelItem, theme], () => this._renderNodeLabel(item));
             }
           )}
         </div>
@@ -1654,6 +1893,8 @@ export class LitIsoflow extends LitElement {
 
     const directionIcon = getConnectorDirectionIcon(connector.path.tiles);
 
+    const pulses = this._pulses.get(connector.id);
+
     return html`
       <div class="projected" style=${styleMap(styles)}>
         <svg
@@ -1683,6 +1924,23 @@ export class LitIsoflow extends LitElement {
             fill="none"
           ></polyline>
           ${
+            pulses
+              ? repeat(
+                  pulses,
+                  (pulse) => {
+                    return pulse.key;
+                  },
+                  (pulse) => {
+                    return this._renderConnectorPulse(connector, pulse, {
+                      points,
+                      widthPx,
+                      color
+                    });
+                  }
+                )
+              : nothing
+          }
+          ${
             directionIcon
               ? svg`
               <g transform="translate(${directionIcon.x}, ${directionIcon.y})">
@@ -1700,6 +1958,63 @@ export class LitIsoflow extends LitElement {
           }
         </svg>
       </div>
+    `;
+  }
+
+  /**
+   * One pulse() comet: dashes stacked on the connector's path. From the back:
+   * an optional halo (wide translucent strokes — a filter would be
+   * recomputed every frame), a translucent tail, a solid body, a white head.
+   * Every layer but the halo stays within the connector's own width, so the
+   * comet reads as light running inside the line, on either theme.
+   */
+  _renderConnectorPulse(connector, pulse, { points, widthPx, color }) {
+    const dashes = getPulseDashes({
+      pathLength: getConnectorPathLength(connector.path.tiles),
+      strokeWidth: widthPx,
+      reverse: pulse.reverse
+    });
+
+    const core = pulse.color ?? getColorVariant(color.value, 'light', { grade: 1 });
+    const halo = pulse.color ?? getColorVariant(color.value, 'dark', { grade: 1 });
+
+    const layers = [
+      ...(pulse.glow
+        ? [
+            { dash: dashes.tail, stroke: halo, width: 4.2, opacity: 0.08 },
+            { dash: dashes.tail, stroke: halo, width: 3.1, opacity: 0.14 },
+            { dash: dashes.tail, stroke: halo, width: 2.1, opacity: 0.24 }
+          ]
+        : []),
+      { dash: dashes.tail, stroke: core, width: 1, opacity: 0.45 },
+      { dash: dashes.body, stroke: core, width: 1, opacity: 1 },
+      { dash: dashes.head, stroke: '#fff', width: 0.6, opacity: 0.95 }
+    ];
+
+    return svg`
+      <g
+        class="connector-pulse ${pulse.repeat ? 'flow' : ''}"
+        style="--pulse-duration: ${pulse.durationMs}ms"
+        @animationend=${() => {
+          this._endPulse(connector.id, pulse.key);
+        }}
+      >
+        ${layers.map((layer) => {
+          return svg`
+            <polyline
+              points=${points}
+              stroke=${layer.stroke}
+              stroke-width=${widthPx * layer.width}
+              stroke-opacity=${layer.opacity}
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-dasharray=${layer.dash.dasharray}
+              style="--pulse-from: ${layer.dash.from}px; --pulse-to: ${layer.dash.to}px"
+              fill="none"
+            ></polyline>
+          `;
+        })}
+      </g>
     `;
   }
 
@@ -1755,10 +2070,10 @@ export class LitIsoflow extends LitElement {
   }
 
   _renderNode(item) {
-    const modelItem = resolveModelItem(this._workingModel, item.id);
+    const modelItem = this._modelItem(item.id);
     if (!modelItem) return nothing;
 
-    const icon = resolveIcon(this._workingModel, modelItem.icon);
+    const icon = this._icon(modelItem.icon);
     const position = getTilePosition({ tile: item.tile, origin: 'BOTTOM' });
 
     return html`
@@ -1781,7 +2096,7 @@ export class LitIsoflow extends LitElement {
    */
   _renderNodeLabel(item) {
     const theme = this._theme;
-    const modelItem = resolveModelItem(this._workingModel, item.id);
+    const modelItem = this._modelItem(item.id);
     if (!modelItem) return nothing;
 
     const description =
@@ -1821,18 +2136,17 @@ export class LitIsoflow extends LitElement {
               : nothing
           }
           <div
-            class="label-box"
-            style=${styleMap({
-              bottom: toPx(labelAnchorY + labelHeight),
-              transform: 'translateX(-50%)'
-            })}
+            class="label-slot"
+            style=${styleMap({ bottom: toPx(labelAnchorY + labelHeight) })}
           >
-            ${modelItem.name ? html`<div class="name">${modelItem.name}</div>` : nothing}
-            ${
-              description
-                ? html`<div class="description">${unsafeHTML(description)}</div>`
-                : nothing
-            }
+            <div class="label-box">
+              ${modelItem.name ? html`<div class="name">${modelItem.name}</div>` : nothing}
+              ${
+                description
+                  ? html`<div class="description">${unsafeHTML(description)}</div>`
+                  : nothing
+              }
+            </div>
           </div>
         </div>
       </div>
@@ -1864,7 +2178,10 @@ export class LitIsoflow extends LitElement {
         class="node-icon"
         src=${icon.url}
         alt=${`icon-${icon.id}`}
-        style=${styleMap({ width: toPx(PROJECTED_TILE_SIZE.width * 0.8) })}
+        style=${styleMap({
+          width: toPx(PROJECTED_TILE_SIZE.width * 0.8),
+          left: toPx(-PROJECTED_TILE_SIZE.width * 0.4)
+        })}
       />
     `;
   }

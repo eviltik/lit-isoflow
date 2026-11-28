@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`pulse(connectorId, options?)` / `stopPulse(connectorId?)`** (#13). Sends
+  a comet along a connector — a bright segment with a fading tail that leaves
+  the first anchor, reaches the last one `durationMs` later (default 1400),
+  and removes itself. Built for real-time viewers signalling a message
+  travelling an edge: a request in flight, an agent streaming. `durationMs` is
+  the time of the trip, whatever the connector's length and the zoom. Options:
+  `color` (default: a light variant of the connector's own colour, which reads
+  as light running inside the line on both themes), `glow` (a halo around the
+  comet), `reverse` (last anchor to first — a reply), `repeat` (a steady
+  stream, one per connector, until `stopPulse()`). Calls add up: a second
+  pulse on a busy connector travels behind the first, each finishing its own
+  trip.
+
+  Deliberately **runtime, not model**: it fires no `model-updated`, adds no
+  undo entry, and the headless renderer ignores it, because a pulse is an
+  interaction, not a document (an export is static). The animation is pure
+  CSS — one dash per layer, its `stroke-dashoffset` swept once over the path —
+  with no per-frame JS and no filter (the halo is stacked translucent strokes;
+  a `drop-shadow` would be recomputed every frame). Under
+  `prefers-reduced-motion` nothing travels: the connector lights up and fades
+  over the same duration.
+
+  A first cut, never released, scrolled a dashed pattern over the whole
+  connector for `durationMs`. It did not read as a message: same colour as the
+  line, no start and no arrival, a duration unrelated to the distance — a
+  selection outline that flickered. The comet replaces it.
+
+  Hosts driving frequent state changes should reach for the existing
+  `updateConnector`/`updateItem` mutations rather than replacing the whole
+  `model`: they patch in place, keep the camera (no re-fit), and only re-render
+  what changed.
+
+- **Pulse demo** (`demo/pulse/`): request and reply, fan-out, live traffic and
+  a steady stream on a small request path, with the duration, colour, glow and
+  direction to play with. Until now nothing in the demos called `pulse()`.
+
 ### Changed
 
 - **zod 3 → zod 4** (`^4.6.6`, #17). zod 3 is flagged by
@@ -38,6 +76,55 @@ received number`), some codes are renamed (`invalid_string` →
   are validated, a server rendering them with `lit-isoflow/render` first of
   all. Size limits on the model are the actual fix, and a decision of their
   own (#17).
+
+### Fixed
+
+- **The scene no longer pans by itself after a native HTML5 drag over it**
+  (#11). The mouse listeners live on `window`; during a native drag & drop
+  (e.g. dragging a dockview tab across an embedded readonly viewer) the browser
+  swallows mouse events, so a `mousedown` seen before the drag never gets its
+  matching `mouseup`. `_mouse.mousedown` stayed armed and every later
+  `mousemove` read as an ongoing pan, following the cursor with no button
+  held until the next click. Guard: a `mousemove` carrying `buttons === 0`
+  while a mousedown is still armed is treated as the missing `mouseup` and
+  disarms the state. This also covers a `mouseup` released outside the window,
+  the same class of lost-event bug.
+
+### Performance
+
+- **Zooming a large diagram no longer lags** (#19). Zooming with every node on
+  screen, measured as a burst of twelve wheel steps in headless Chrome:
+
+  | Nodes on screen | Before  | After  |
+  | --------------- | ------- | ------ |
+  | 2 000           | 27 fps  | 61 fps |
+  | 5 000           | 17 fps  | 57 fps |
+  | 10 000          | 4 fps   | 24 fps |
+  | 1 000, labelled | 26 fps  | 60 fps |
+  | 5 000, labelled | 2.7 fps | 27 fps |
+
+  A single zoom step at 5 000 nodes took 155–215 ms to reach the screen; it
+  takes 10–48 ms. Three causes, by weight:
+  - Every node on screen looked up its model item and its icon with a linear
+    search, on every render: a cost of (nodes on screen × nodes in the model),
+    three quarters of the script time. They are now read from id indexes,
+    rebuilt at most once per frame after a mutation.
+  - The 0.25 s zoom transition made the browser lift each scene layer into a
+    layer of its own and lay it out again at every step. It is free on a light
+    scene and ruinous on a heavy one, so **zoom and `fit()` now jump instead of
+    gliding when more than about 1 000 pieces are on screen** (nodes, their
+    labels, connectors). Below that, nothing changes. A jump that follows the
+    wheel beats a glide that lags behind it.
+  - Each icon and each node label carried a CSS `transform` just to centre
+    itself, which is one more thing for the browser to track per node. Icons
+    have a fixed width and labels sit in a centring slot, so both are now
+    placed by layout. The picture is the same to within sub-pixel
+    anti-aliasing on the outlines.
+
+  Panning and live mutation gain from the indexes too: with 5 000 nodes all on
+  screen, the stress demo's own figures go from 8 to 17 fps and from 8 to
+  22 fps. What remains is the browser painting thousands of DOM subtrees;
+  level-of-detail rendering is still the answer to that, and still not here.
 
 ## [1.1.0] — 2026-07-16
 

@@ -14,9 +14,11 @@ created there render here, and vice versa.
 
 ### ▶ [Try the live demos](https://eviltik.github.io/lit-isoflow/)
 
-Two of them: the [editor](https://eviltik.github.io/lit-isoflow/editor/) (the full
-component) and a [stress test](https://eviltik.github.io/lit-isoflow/stress/) (up
-to 10 000 nodes, with the numbers).
+Three of them: the [editor](https://eviltik.github.io/lit-isoflow/editor/) (the
+full component), a [stress test](https://eviltik.github.io/lit-isoflow/stress/)
+(up to 10 000 nodes, with the numbers) and
+[pulse](https://eviltik.github.io/lit-isoflow/pulse/) (messages travelling the
+connectors of a live diagram).
 
 [![lit-isoflow editor](docs/assets/screenshot-editor.png)](https://eviltik.github.io/lit-isoflow/)
 
@@ -142,6 +144,20 @@ diagrams into PDFs and Word files — is covered in the
 - `createRectangle({ from, to, color?, id? })` / `deleteRectangle(id)` — place a
   zone programmatically (importing, templating, generating), rather than only by
   drawing it with the mouse. Returns the new id.
+- `pulse(connectorId, { durationMs?, color?, glow?, reverse?, repeat? })` — send
+  a comet along a connector: it leaves the first anchor, reaches the last one
+  `durationMs` later (default 1400), and removes itself. For real-time viewers
+  signalling a message travelling an edge. `color` overrides the comet's colour
+  (default: a light variant of the connector's), `glow` adds a halo, `reverse`
+  sends it last anchor to first (a reply), `repeat` makes it a steady stream.
+  Calls add up — several comets can follow each other on one connector.
+  Runtime only: no `model-updated`, no undo entry, ignored by the headless
+  renderer (a pulse is an interaction, not a document). Pure CSS; under
+  `prefers-reduced-motion` the connector lights up and fades instead. For
+  frequent state changes, patch with `updateConnector`/`updateItem` rather than
+  replacing `model` — those keep the camera and re-render only what changed.
+- `stopPulse(connectorId?)` — remove the pulses in flight on a connector (the
+  way to end a `repeat` stream), or on every connector when called without id.
 - `exportSvg(options?)` — renders the view to **vector SVG**. Returns
   `{ svg, width, height }`. Options: `showGrid` (default false), `background`
   (default `'transparent'`), `margin` (default 0.15 tiles). A thin wrapper around
