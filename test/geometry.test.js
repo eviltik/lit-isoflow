@@ -24,6 +24,8 @@ import {
   connectorPathTileToGlobal,
   getAnchorTile,
   getConnectorDirectionIcon,
+  getConnectorPathLength,
+  getPulseDashes,
   getItemAtTile,
   getFitToViewParams,
   hasMovedTile,
@@ -272,6 +274,77 @@ test('connectors: direction icon points along the last path segment', () => {
     0
   );
   assert.equal(getConnectorDirectionIcon([{ x: 0, y: 0 }]), null);
+});
+
+test('connectors: path length is measured tile centre to tile centre', () => {
+  const path = [
+    { x: 0, y: 0 },
+    { x: 3, y: 0 },
+    { x: 4, y: 1 }
+  ];
+
+  assert.equal(getConnectorPathLength(path), (3 + Math.SQRT2) * UNPROJECTED_TILE_SIZE);
+  assert.equal(getConnectorPathLength([{ x: 2, y: 2 }]), 0);
+});
+
+// A dash of length L at offset o covers the path span [-o, L - o].
+const dashSpan = (dash, offset) => {
+  return { start: -offset, end: dash.length - offset };
+};
+
+test('pulse: the comet starts before the path and ends past it', () => {
+  const pathLength = 500;
+  const { tail, body, head } = getPulseDashes({ pathLength, strokeWidth: 10 });
+
+  for (const dash of [tail, body, head]) {
+    assert.ok(dashSpan(dash, dash.from).end < 0, 'parked before the first point');
+    assert.ok(dashSpan(dash, dash.to).start > pathLength, 'gone past the last point');
+  }
+
+  // One leading edge for the three layers, at both ends of the trip: that is
+  // what keeps the head on the front of the tail all the way.
+  assert.equal(dashSpan(body, body.from).end, dashSpan(tail, tail.from).end);
+  assert.equal(dashSpan(head, head.from).end, dashSpan(tail, tail.from).end);
+  assert.equal(dashSpan(head, head.to).end, dashSpan(tail, tail.to).end);
+});
+
+test('pulse: reversed, the comet enters by the last point, head first', () => {
+  const pathLength = 500;
+  const { tail, head } = getPulseDashes({ pathLength, strokeWidth: 10, reverse: true });
+
+  assert.ok(dashSpan(tail, tail.from).start > pathLength);
+  assert.ok(dashSpan(tail, tail.to).end < 0);
+  assert.equal(dashSpan(head, head.from).start, dashSpan(tail, tail.from).start);
+  assert.equal(dashSpan(head, head.to).start, dashSpan(tail, tail.to).start);
+});
+
+test('pulse: a single dash is ever on the path', () => {
+  for (const pathLength of [100, 500, 4000]) {
+    for (const reverse of [false, true]) {
+      const dashes = getPulseDashes({ pathLength, strokeWidth: 10, reverse });
+
+      for (const dash of Object.values(dashes)) {
+        const [, gap] = dash.dasharray.split(' ').map(Number);
+        const period = dash.length + gap;
+
+        // The neighbouring repetitions of the dash stay off the path for the
+        // whole sweep of the offset.
+        for (const offset of [dash.from, dash.to]) {
+          const { start, end } = dashSpan(dash, offset);
+          assert.ok(start + period > pathLength, 'next repetition is past the end');
+          assert.ok(end - period < 0, 'previous repetition is before the start');
+        }
+      }
+    }
+  }
+});
+
+test('pulse: the comet is capped on long connectors, proportional on short ones', () => {
+  const short = getPulseDashes({ pathLength: 100, strokeWidth: 10 });
+  const long = getPulseDashes({ pathLength: 4000, strokeWidth: 10 });
+
+  assert.equal(short.tail.length, 60);
+  assert.equal(long.tail.length, 1.6 * UNPROJECTED_TILE_SIZE);
 });
 
 test('hit testing: items take priority, empty tiles return null', () => {
