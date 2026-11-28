@@ -33,7 +33,7 @@ import {
   INITIAL_DATA
 } from './config.js';
 import { modelSchema } from './schemas.js';
-import { deriveScene, resolveColor, resolveModelItem, resolveIcon } from './scene.js';
+import { deriveScene, resolveColor } from './scene.js';
 import {
   getTilePosition,
   getBoundingBox,
@@ -68,6 +68,18 @@ import { resolveTheme } from './theme.js';
  */
 const CULL_PADDING = { x: 300, y: 400 };
 
+/**
+ * Above this many pieces on screen — nodes, their labels, connectors — zoom
+ * and fit() jump instead of gliding. The 0.25 s CSS transition makes the
+ * browser lift every scene layer into a layer of its own and lay it out
+ * again, at each step: free up to about 1 000 bare nodes (60 fps), 43 fps at
+ * 2 000, 30 fps at 5 000 with frames of 140 ms — while the same zoom without
+ * the transition holds 56 fps. A labelled node weighs about two bare ones, a
+ * connector about one. A jump that follows the wheel beats a glide that lags
+ * behind it.
+ */
+const ANIMATED_MAX_PIECES = 1000;
+
 const getStartingMode = (editorMode) => {
   switch (editorMode) {
     case 'EDITABLE':
@@ -87,6 +99,17 @@ const stripComments = (node) => {
     if (child.nodeType === Node.COMMENT_NODE) child.remove();
     else stripComments(child);
   }
+};
+
+/** id → element, the first one winning on a duplicate id, as `find` would. */
+const indexById = (values) => {
+  const index = new Map();
+
+  for (const value of values) {
+    if (!index.has(value.id)) index.set(value.id, value);
+  }
+
+  return index;
 };
 
 const INITIAL_MOUSE = {
@@ -206,8 +229,8 @@ export class LitIsoflow extends LitElement {
 
     .node-icon {
       position: absolute;
+      bottom: 0;
       pointer-events: none;
-      transform: translate(-50%, -100%);
     }
 
     .node-icon-flat-wrapper {
@@ -223,6 +246,23 @@ export class LitIsoflow extends LitElement {
     .label-line {
       position: absolute;
       pointer-events: none;
+    }
+
+    /* Centres a node's label on its anchor by layout rather than by a
+       transform per label. The slot has no width — the label overflows it
+       equally on both sides — so it adds nothing to what exportPng measures. */
+    .label-slot {
+      position: absolute;
+      left: 0;
+      width: 0;
+      display: flex;
+      justify-content: center;
+    }
+
+    .label-slot .label-box {
+      position: static;
+      transform: none;
+      flex: none;
     }
 
     .label-box {
@@ -322,6 +362,8 @@ export class LitIsoflow extends LitElement {
 
     this._scene = null;
     this._workingModel = null;
+    this._modelItemsById = null;
+    this._iconsById = null;
     this._mouse = INITIAL_MOUSE;
     this._prevModeType = null;
     this._hasFitted = false;
@@ -978,6 +1020,34 @@ export class LitIsoflow extends LitElement {
 
   _resyncScene() {
     this._scene = deriveScene(this._workingModel, this.viewId || undefined);
+
+    // The working model only changes through here, so this is where the id
+    // indexes go stale. They are rebuilt on the next lookup, not now: a host
+    // can mutate dozens of times between two frames, and one index per frame
+    // is enough.
+    this._modelItemsById = null;
+    this._iconsById = null;
+  }
+
+  /**
+   * The model item (name, description, icon id) behind a view item.
+   *
+   * Every node on screen asks for its model item and its icon on every
+   * render. Searching the arrays made a render cost (nodes on screen × nodes
+   * in the model): 120–170 ms per zoom step at 5 000 nodes, three quarters of
+   * it in the search.
+   */
+  _modelItem(id) {
+    this._modelItemsById ??= indexById(this._workingModel.items);
+    return this._modelItemsById.get(id) ?? null;
+  }
+
+  /** The icon a model item points at. */
+  _icon(iconId) {
+    if (!iconId) return null;
+
+    this._iconsById ??= indexById(this._workingModel.icons);
+    return this._iconsById.get(iconId) ?? null;
   }
 
   _afterMutation() {
@@ -1428,6 +1498,19 @@ export class LitIsoflow extends LitElement {
     };
   }
 
+  /** Is what is on screen light enough for zoom and fit() to glide? */
+  _canAnimate(visibleItems) {
+    let pieces = visibleItems.length + this._scene.connectors.length;
+    if (pieces > ANIMATED_MAX_PIECES) return false;
+
+    for (const item of visibleItems) {
+      const modelItem = this._modelItem(item.id);
+      if (modelItem?.name || modelItem?.description) pieces++;
+    }
+
+    return pieces <= ANIMATED_MAX_PIECES;
+  }
+
   /** Is this tile's node worth mounting? */
   _isVisible(tile, bounds) {
     if (!bounds) return true;
@@ -1465,7 +1548,9 @@ export class LitIsoflow extends LitElement {
 
     return html`
       <div
-        class="container ${this._animated ? 'animated' : ''}"
+        class="container ${
+          this._animated && this._canAnimate(visibleItems) ? 'animated' : ''
+        }"
         style=${styleMap({
           backgroundColor: this.backgroundColor || theme.background,
           cursor: this._cursorCss,
@@ -1518,14 +1603,10 @@ export class LitIsoflow extends LitElement {
               // actually changed. Without it, every node in the view was rebuilt
               // on every frame — 163 ms per frame at 10 000 nodes, whether or not
               // anything had moved.
-              const modelItem = resolveModelItem(this._workingModel, item.id);
-              const icon = modelItem
-                ? resolveIcon(this._workingModel, modelItem.icon)
-                : undefined;
+              const modelItem = this._modelItem(item.id);
+              const icon = modelItem ? this._icon(modelItem.icon) : undefined;
 
-              return guard([item, modelItem, icon, this._theme], () =>
-                this._renderNode(item)
-              );
+              return guard([item, modelItem, icon, theme], () => this._renderNode(item));
             }
           )}
         </div>
@@ -1542,11 +1623,9 @@ export class LitIsoflow extends LitElement {
             visibleItems,
             (item) => `label:${item.id}`,
             (item) => {
-              const modelItem = resolveModelItem(this._workingModel, item.id);
+              const modelItem = this._modelItem(item.id);
 
-              return guard([item, modelItem, this._theme], () =>
-                this._renderNodeLabel(item)
-              );
+              return guard([item, modelItem, theme], () => this._renderNodeLabel(item));
             }
           )}
         </div>
@@ -1755,10 +1834,10 @@ export class LitIsoflow extends LitElement {
   }
 
   _renderNode(item) {
-    const modelItem = resolveModelItem(this._workingModel, item.id);
+    const modelItem = this._modelItem(item.id);
     if (!modelItem) return nothing;
 
-    const icon = resolveIcon(this._workingModel, modelItem.icon);
+    const icon = this._icon(modelItem.icon);
     const position = getTilePosition({ tile: item.tile, origin: 'BOTTOM' });
 
     return html`
@@ -1781,7 +1860,7 @@ export class LitIsoflow extends LitElement {
    */
   _renderNodeLabel(item) {
     const theme = this._theme;
-    const modelItem = resolveModelItem(this._workingModel, item.id);
+    const modelItem = this._modelItem(item.id);
     if (!modelItem) return nothing;
 
     const description =
@@ -1821,18 +1900,17 @@ export class LitIsoflow extends LitElement {
               : nothing
           }
           <div
-            class="label-box"
-            style=${styleMap({
-              bottom: toPx(labelAnchorY + labelHeight),
-              transform: 'translateX(-50%)'
-            })}
+            class="label-slot"
+            style=${styleMap({ bottom: toPx(labelAnchorY + labelHeight) })}
           >
-            ${modelItem.name ? html`<div class="name">${modelItem.name}</div>` : nothing}
-            ${
-              description
-                ? html`<div class="description">${unsafeHTML(description)}</div>`
-                : nothing
-            }
+            <div class="label-box">
+              ${modelItem.name ? html`<div class="name">${modelItem.name}</div>` : nothing}
+              ${
+                description
+                  ? html`<div class="description">${unsafeHTML(description)}</div>`
+                  : nothing
+              }
+            </div>
           </div>
         </div>
       </div>
@@ -1864,7 +1942,10 @@ export class LitIsoflow extends LitElement {
         class="node-icon"
         src=${icon.url}
         alt=${`icon-${icon.id}`}
-        style=${styleMap({ width: toPx(PROJECTED_TILE_SIZE.width * 0.8) })}
+        style=${styleMap({
+          width: toPx(PROJECTED_TILE_SIZE.width * 0.8),
+          left: toPx(-PROJECTED_TILE_SIZE.width * 0.4)
+        })}
       />
     `;
   }

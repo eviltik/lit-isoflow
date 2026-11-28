@@ -5,6 +5,44 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Performance
+
+- **Zooming a large diagram no longer lags** (#19). Zooming with every node on
+  screen, measured as a burst of twelve wheel steps in headless Chrome:
+
+  | Nodes on screen | Before  | After  |
+  | --------------- | ------- | ------ |
+  | 2 000           | 27 fps  | 61 fps |
+  | 5 000           | 17 fps  | 57 fps |
+  | 10 000          | 4 fps   | 24 fps |
+  | 1 000, labelled | 26 fps  | 60 fps |
+  | 5 000, labelled | 2.7 fps | 27 fps |
+
+  A single zoom step at 5 000 nodes took 155–215 ms to reach the screen; it
+  takes 10–48 ms. Three causes, by weight:
+  - Every node on screen looked up its model item and its icon with a linear
+    search, on every render: a cost of (nodes on screen × nodes in the model),
+    three quarters of the script time. They are now read from id indexes,
+    rebuilt at most once per frame after a mutation.
+  - The 0.25 s zoom transition made the browser lift each scene layer into a
+    layer of its own and lay it out again at every step. It is free on a light
+    scene and ruinous on a heavy one, so **zoom and `fit()` now jump instead of
+    gliding when more than about 1 000 pieces are on screen** (nodes, their
+    labels, connectors). Below that, nothing changes. A jump that follows the
+    wheel beats a glide that lags behind it.
+  - Each icon and each node label carried a CSS `transform` just to centre
+    itself, which is one more thing for the browser to track per node. Icons
+    have a fixed width and labels sit in a centring slot, so both are now
+    placed by layout. The picture is the same to within sub-pixel
+    anti-aliasing on the outlines.
+
+  Panning and live mutation gain from the indexes too: with 5 000 nodes all on
+  screen, the stress demo's own figures go from 8 to 17 fps and from 8 to
+  22 fps. What remains is the browser painting thousands of DOM subtrees;
+  level-of-detail rendering is still the answer to that, and still not here.
+
 ## [1.1.0] — 2026-07-16
 
 ### Fixed
