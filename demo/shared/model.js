@@ -10,8 +10,11 @@ import azureIsopack from '@isoflow/isopacks/dist/azure';
 import gcpIsopack from '@isoflow/isopacks/dist/gcp';
 import kubernetesIsopack from '@isoflow/isopacks/dist/kubernetes';
 
+// The packs are webpack CommonJS bundles (`module.exports = { default }`). A
+// bundler either unwraps that default for us (esbuild, Vite up to 7) or hands
+// over the exports object as Node does (Rolldown, Vite 8): accept both.
 const flatten = (pack, collection) => {
-  return pack.icons.map((icon) => {
+  return (pack.default ?? pack).icons.map((icon) => {
     return { ...icon, collection };
   });
 };
